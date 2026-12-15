@@ -142,7 +142,7 @@ jobs:
       - name: Install and run the synthetic tests
         run: |
           python -m venv .venv-test
-          .venv-test/bin/python -m pip install "androguard==4.1.3" "mutf8==1.1.0" pytest dist/*.whl
+          .venv-test/bin/python -m pip install "androguard==4.1.3" "mutf8==1.1.0" "apkInspector==1.3.7" pytest dist/*.whl
           .venv-test/bin/python -m pytest python/tests -rs -p no:cacheprovider
 
   github-release:

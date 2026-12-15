@@ -74,7 +74,7 @@ jobs:
           python -m pip install "maturin>=1.15,<2"
           maturin build --release --locked -m python/Cargo.toml --out dist
           python -m venv .venv-test
-          .venv-test/bin/python -m pip install "androguard==4.1.3" "mutf8==1.1.0" pytest dist/*.whl
+          .venv-test/bin/python -m pip install "androguard==4.1.3" "mutf8==1.1.0" "apkInspector==1.3.7" pytest dist/*.whl
 
       - name: pytest python/tests (full parity)
         run: .venv-test/bin/python -m pytest python/tests -rs -p no:cacheprovider

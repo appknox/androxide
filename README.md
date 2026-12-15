@@ -202,7 +202,8 @@ androxide call, as with any library that has locks; calling
 `androxide.Resources(arsc_bytes)` (or `Resources.from_apk(path)`)
 provides `ARSCParser`'s `get_packages_names()`, `get_public_resources()`,
 `get_resolved_strings()`, `get_resolved_res_configs()`,
-`get_resource_xml_name()`, `get_string()` and `get_string_resources()`,
+`get_resource_xml_name()`, `get_string()`, `get_locales()`,
+`get_string_resources()` and `get_strings_resources()`,
 with androguard's results and errors (as `ResourcesError`).
 
 More detail:
@@ -341,7 +342,7 @@ limits.
   a time.
 
 ```sh
-# venv with androguard 4.1.3 + mutf8 1.1.0, and this package (maturin develop)
+# venv with androguard 4.1.3 + mutf8 1.1.0 + apkInspector 1.3.7, and this package (maturin develop)
 pytest python/tests                                      # synthetic + goldens + live
 PARITY_APKS=a.apk:b.apk pytest python/tests              # plus real APKs
 python scripts/parity.py --spike ./target/release/spike --out /tmp/parity a.apk b.apk

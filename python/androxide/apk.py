@@ -185,6 +185,12 @@ class ARSCParser:
     def get_string_resources(self, package_name, locale="\x00\x00"):
         return self._r.get_string_resources(package_name, locale)
 
+    def get_strings_resources(self):
+        return self._r.get_strings_resources()
+
+    def get_locales(self, package_name):
+        return self._r.get_locales(package_name)
+
     @staticmethod
     def parse_id(name: str) -> tuple:
         if not name.startswith('@'):

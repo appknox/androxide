@@ -174,6 +174,42 @@ impl Dex {
         self.string_ids.size
     }
 
+    /// androguard's `DEX.get_strings()` source, `self.strings`: the items of
+    /// the map list's first STRING_DATA_ITEM section, parsed back to back
+    /// from its offset (not via string_ids, so file order and any items no
+    /// string_id points at), each as its raw MUTF-8 bytes. None without a
+    /// map list (androguard's DEX then has no `strings`) or such a section.
+    pub fn ag_strings(&self) -> Option<Vec<&[u8]>> {
+        let data = &self.data[..];
+        let map_off = u32_at(data, 52).ok()? as usize;
+        if map_off == 0 {
+            return None;
+        }
+        let n = u32_at(data, map_off).ok()? as usize;
+        let (size, off) = (0..n).find_map(|i| {
+            let o = map_off + 4 + 12 * i;
+            match (u16_at(data, o), u32_at(data, o + 4), u32_at(data, o + 8)) {
+                (Ok(0x2002), Ok(size), Ok(off)) => Some(Some((size as usize, off as usize))),
+                (Ok(_), Ok(_), Ok(_)) => None,
+                _ => Some(None),
+            }
+        })??;
+        // DEX loading parsed this same section, so a loaded file has every
+        // item terminated; stop rather than fail should one not be.
+        let mut out = Vec::with_capacity(size.min(data.len()));
+        let mut pos = off;
+        for _ in 0..size {
+            if crate::maplist::ag_uleb128(data, &mut pos).is_err() {
+                break;
+            }
+            let Some(rest) = data.get(pos..) else { break };
+            let Some(len) = memchr::memchr(0, rest) else { break };
+            out.push(&rest[..len]);
+            pos += len + 1;
+        }
+        Some(out)
+    }
+
     pub fn class_count(&self) -> usize {
         self.class_defs.size
     }
