@@ -342,7 +342,7 @@ limits.
   a time.
 
 ```sh
-# venv with androguard 4.1.3 + mutf8 1.1.0, and this package (maturin develop)
+# venv with androguard 4.1.3 + mutf8 1.1.0 + apkInspector 1.3.7, and this package (maturin develop)
 pytest python/tests                                      # synthetic + goldens + live
 PARITY_APKS=a.apk:b.apk pytest python/tests              # plus real APKs
 python scripts/parity.py --spike ./target/release/spike --out /tmp/parity a.apk b.apk
