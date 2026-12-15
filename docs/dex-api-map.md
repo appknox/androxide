@@ -124,6 +124,7 @@ once.
 |---|---|
 | `DEX.get_classes()` | a list of `ClassDefItem`: `get_name()`, `get_superclassname()`, `get_interfaces()`, `get_access_flags_string()`, `get_methods()`, `get_fields()`, `str()`/`repr()` (`<dvm.ClassDefItem super->name>`); unknown attributes are `AttributeError` |
 | `DEX.get_class(name)` | the first class_def of that name in this DEX, or None |
+| `DEX.get_strings()` | the same list: the items of the map list's first STRING_DATA_ITEM section, parsed back to back from its offset (file order, including items no string_id points at), each decoded as `StringDataItem.get()` (mutf8 1.1.0; `"ANDROGUARD[INVALID_STRING] b'...'"` when that fails); without a map list, androguard's `AttributeError` |
 | `DEX.get_encoded_methods()` | every class_def's methods in order; a class_data shared by several class_defs is listed once per class_def (equal handles) |
 | `DEX.find_methods_referencing(names, rules, include_unreadable=True)` | androxide extension, not androguard API (see below) |
 | `get_encoded_method_descriptor(cls, name, desc)`, `get_encoded_field_descriptor(cls, name, desc)` | androguard's lookup: `class + name + descriptor` concatenated (descriptor with spaces), last match in class_def order; done natively, nothing cached |

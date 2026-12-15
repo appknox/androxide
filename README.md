@@ -202,7 +202,8 @@ androxide call, as with any library that has locks; calling
 `androxide.Resources(arsc_bytes)` (or `Resources.from_apk(path)`)
 provides `ARSCParser`'s `get_packages_names()`, `get_public_resources()`,
 `get_resolved_strings()`, `get_resolved_res_configs()`,
-`get_resource_xml_name()`, `get_string()` and `get_string_resources()`,
+`get_resource_xml_name()`, `get_string()`, `get_locales()`,
+`get_string_resources()` and `get_strings_resources()`,
 with androguard's results and errors (as `ResourcesError`).
 
 More detail:

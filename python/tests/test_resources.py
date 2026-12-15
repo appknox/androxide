@@ -2,7 +2,8 @@
 
 Compares the ARSCParser query methods (get_packages_names,
 get_public_resources, get_resolved_strings, get_resolved_res_configs,
-get_resource_xml_name), exhaustively: every package and locale, every rid
+get_resource_xml_name, get_locales, get_string_resources,
+get_strings_resources), exhaustively: every package and locale, every rid
 androguard has a value for, plus rids it doesn't. Errors must match too:
 where androguard raises, Resources raises, including the first-query-only
 error of a failed `_analyse()`.
@@ -77,6 +78,11 @@ def transcript(r, pkg, rids, locales, conv=lambda x: x):
             out.append(("name", rid, p, call(r.get_resource_xml_name, rid, p)))
         res = call(r.get_resolved_res_configs, rid)
         out.append(("configs", rid, ("ok", conv(res[1])) if res[0] == "ok" else res))
+    for p in locales_packages(locales):
+        out.append(("locales", p, call(r.get_locales, p)))
+    for p, loc in locales:
+        out.append(("string_resources", p, loc, call(r.get_string_resources, p, loc)))
+    out.append(("strings_resources", call(r.get_strings_resources)))
     return out
 
 
