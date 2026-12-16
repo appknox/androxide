@@ -107,7 +107,7 @@ def test_strings_types(raw):
 def test_strings_cases():
     """Undecodable / surrogate / NUL / 4-byte strings and a second
     STRING_DATA_ITEM map entry, as androguard 4.1.3 + mutf8 1.1.0 give them."""
-    got = K.strings_views(AnalyzeAPK)
+    got = K.strings_views(AnalyzeAPK, DEX)
     assert got == STRINGS_GOLDEN
     assert any(x.startswith("ANDROGUARD[INVALID_STRING] ") for x in got["odd"][0][0])
 
@@ -136,3 +136,21 @@ def test_class_xref_irregular_type_ref_is_a_gap():
     with pytest.raises(NotImplementedError):
         dx.get_class_analysis(target).get_xref_from()
     assert any(k.startswith("ClassAnalysis.get_xref_from") for k in GAPS)
+
+
+def test_strings_without_map_list():
+    """androguard sets DEX.strings only with a map list: get_strings() is an
+    AttributeError without one, [] with a map but no string_data section."""
+    with pytest.raises(AttributeError, match="'DEX' object has no attribute 'strings'"):
+        DEX(K._no_map()).get_strings()
+    assert DEX(K._no_string_section()).get_strings() == []
+
+
+def test_class_xref_container(raw):
+    """get_xref_from() is a defaultdict(set), as androguard's xreffrom: a
+    class that doesn't reference it reads as an empty set."""
+    import collections
+    _, _, dx = AnalyzeAPK(raw, raw=True)
+    xs = dx.get_class_analysis(K.MPM).get_xref_from()
+    assert type(xs) is collections.defaultdict and xs.default_factory is set
+    assert xs[dx.get_class_analysis(K.TM)] == set()

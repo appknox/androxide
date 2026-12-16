@@ -77,7 +77,7 @@ def main():
     views = SH.views(d, dx)
     assert SH.views(*manual(raw)) == views
     write("dexobj_goldens.py", "GOLDEN", views, "dexobj_cases.apk()")
-    write("strings_goldens.py", "GOLDEN", SH.strings_views(AnalyzeAPK), "dexobj_cases.STRINGS_CASES")
+    write("strings_goldens.py", "GOLDEN", SH.strings_views(AnalyzeAPK, DEX), "dexobj_cases.STRINGS_CASES + STANDALONE_STRINGS_CASES")
 
 
 if __name__ == "__main__":

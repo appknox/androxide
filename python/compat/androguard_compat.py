@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+import collections
 from collections import Counter
 from enum import IntEnum
 from typing import Iterator
@@ -793,8 +794,9 @@ class ClassAnalysis(_Loud):
         return self._external
 
     def get_xref_from(self) -> dict:
-        """androguard's ``{caller ClassAnalysis: {(REF_TYPE, caller
-        MethodAnalysis, offset)}}``: the calls to this class's methods (their
+        """androguard's ``defaultdict(set)`` ``{caller ClassAnalysis:
+        {(REF_TYPE, caller MethodAnalysis, offset)}}`` (a new one per call;
+        androguard returns its own): the calls to this class's methods (their
         own ``get_xref_from()``, with each call's opcode) and its const-class /
         new-instance uses, keyed in create_xref()'s first-reference order. A
         const-class / new-instance in an irregular class (a class_def defined
@@ -811,9 +813,9 @@ class ClassAnalysis(_Loud):
         for op, *row in type_rows:
             ((caller, cma, off),) = _xref_tuples(dx, [row])
             refs.setdefault(caller.name, set()).add((REF_TYPE(op), cma, off))
-        out = {dx.get_class_analysis(name): refs.pop(name) for name in order if name in refs}
-        for name, xs in refs.items():
-            out[dx.get_class_analysis(name)] = xs
+        out = collections.defaultdict(set)
+        for name in [n for n in order if n in refs] + [n for n in refs if n not in order]:
+            out[dx.get_class_analysis(name)] = refs[name]
         return out
 
     def _method_rows(self):

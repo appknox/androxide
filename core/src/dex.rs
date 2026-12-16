@@ -192,9 +192,11 @@ impl Dex {
 
     /// The strings androguard's `DEX.get_strings()` lists, as raw MUTF-8
     /// bytes (no NUL): the first STRING_DATA_ITEM section's items in file
-    /// order (see `maplist::first_string_data`), not string_ids order.
-    pub fn string_data_items(&self) -> impl Iterator<Item = Result<&[u8]>> + '_ {
-        crate::maplist::first_string_data(&self.data).into_iter().map(move |off| self.string_data_at(off))
+    /// order (see `maplist::first_string_data`), not string_ids order. None
+    /// without a map list, where androguard's DEX has no `strings`.
+    pub fn string_data_items(&self) -> Option<impl Iterator<Item = Result<&[u8]>> + '_> {
+        let offs = crate::maplist::first_string_data(&self.data)?;
+        Some(offs.into_iter().map(move |off| self.string_data_at(off)))
     }
 
     /// Raw MUTF-8 bytes of the string_data_item at `off`, read in place.

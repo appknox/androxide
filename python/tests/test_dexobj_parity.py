@@ -66,7 +66,7 @@ def test_synthetic(tmp_path):
 
 
 def test_strings_cases():
-    assert K.strings_views(AnalyzeAPK) == K.strings_views(AgAnalyzeAPK)
+    assert K.strings_views(AnalyzeAPK, DEX) == K.strings_views(AgAnalyzeAPK, AgDEX)
 
 
 @pytest.mark.skipif(not APKS, reason="set PARITY_APKS")

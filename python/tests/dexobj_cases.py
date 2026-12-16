@@ -426,13 +426,36 @@ STRINGS_CASES = {
 }
 
 
-def strings_views(analyze) -> dict:
-    """{case: [(get_strings(), get_len_strings()) per DEX]}, or the name of
-    the exception `analyze(raw, raw=True)` raised."""
+def _no_map() -> bytes:
+    from strict_cases import _built
+    return _built(patch=lambda b, L: struct.pack_into("<I", b, 52, 0))
+
+
+def _no_string_section() -> bytes:
+    from strict_cases import _built, _drop
+    import dexbuild as DB
+    return _built(map_hook=_drop(DB.STRING_DATA))
+
+
+# DEX files only a standalone DEX() loads (Analysis.add() rejects them):
+# androguard sets DEX.strings only when there is a map list, so get_strings()
+# is an AttributeError without one, and [] with a map but no STRING_DATA_ITEM.
+STANDALONE_STRINGS_CASES = {"no_map": _no_map, "no_string_section": _no_string_section}
+
+
+def _strings_of(vms) -> list:
+    return [(vm.get_strings(), vm.get_len_strings()) for vm in vms]
+
+
+def strings_views(analyze, dex_cls) -> dict:
+    """{case: [(get_strings(), get_len_strings()) per DEX]}, or (exception
+    name, message) for what loading or asking raised."""
     out = {}
-    for name, mk in STRINGS_CASES.items():
+    cases = [(n, lambda mk=mk: analyze(mk(), raw=True)[1]) for n, mk in STRINGS_CASES.items()]
+    cases += [(n, lambda mk=mk: [dex_cls(mk())]) for n, mk in STANDALONE_STRINGS_CASES.items()]
+    for name, load in cases:
         try:
-            out[name] = [(vm.get_strings(), vm.get_len_strings()) for vm in analyze(mk(), raw=True)[1]]
+            out[name] = _strings_of(load())
         except Exception as e:  # recorded: the parity is in which error
-            out[name] = type(e).__name__
+            out[name] = (type(e).__name__, str(e))
     return out

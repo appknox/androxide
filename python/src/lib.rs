@@ -209,10 +209,12 @@ impl Apk {
     /// `get_strings()` of DEX number `d`: androguard's `[i.get() for i in
     /// self.strings]`, each decoded as `StringDataItem.get()` does; a string
     /// mutf8 can't decode is "ANDROGUARD[INVALID_STRING] " + repr(bytes).
-    fn dex_strings<'py>(&self, py: Python<'py>, d: usize) -> PyResult<Bound<'py, PyList>> {
+    /// None without a map list (androguard's DEX then has no `strings`).
+    fn dex_strings<'py>(&self, py: Python<'py>, d: usize) -> PyResult<Option<Bound<'py, PyList>>> {
         let dex = self.dex_at(d)?;
+        let Some(items) = dex.string_data_items() else { return Ok(None) };
         let out = PyList::empty(py);
-        for raw in dex.string_data_items() {
+        for raw in items {
             let raw = raw.map_err(err)?;
             match androxide_core::render::mutf8_decode(raw) {
                 Some(s) => out.append(py_str(py, &s)?)?,
@@ -222,7 +224,7 @@ impl Apk {
                 }
             }
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
     /// class_def `ci` of DEX number `d`, as androguard's ClassDefItem has it:

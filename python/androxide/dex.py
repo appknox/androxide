@@ -1771,8 +1771,12 @@ class DEX(_Quiet):
     def get_strings(self) -> list:
         """Every string of the DEX's string_data section, as androguard's
         ``[i.get() for i in self.strings]``: file order, MUTF-8 decoded, an
-        undecodable one as ``"ANDROGUARD[INVALID_STRING] b'...'"``."""
-        return self._native().dex_strings(self._d)
+        undecodable one as ``"ANDROGUARD[INVALID_STRING] b'...'"``. Without
+        a map list androguard's DEX has no ``strings``: AttributeError."""
+        strings = self._native().dex_strings(self._d)
+        if strings is None:
+            raise AttributeError("'DEX' object has no attribute 'strings'")
+        return strings
 
     def get_len_strings(self) -> int:
         return len(self.get_strings())

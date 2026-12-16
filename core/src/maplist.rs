@@ -140,11 +140,13 @@ fn string_data_end(b: &[u8], p: usize) -> Option<usize> {
 /// file order: `MapList.get_item_type()` returns the map list's *first*
 /// STRING_DATA_ITEM section, parsed item after item from its offset. Map
 /// entries are read as `Declared::parse` reads them (stopping at the first
-/// one that runs off the end). Empty without a map or such an entry.
-pub fn first_string_data(data: &[u8]) -> Vec<u32> {
+/// one that runs off the end). None without a map list (androguard's DEX then
+/// has no `strings` attribute); empty with a map but no such entry
+/// (`get_item_type()` gives None and `get_strings()` `[]`).
+pub fn first_string_data(data: &[u8]) -> Option<Vec<u32>> {
     let map_off = u32_at(data, 52).unwrap_or(0) as usize;
     if map_off == 0 {
-        return Vec::new();
+        return None;
     }
     let n = u32_at(data, map_off).unwrap_or(0) as usize;
     for i in 0..n {
@@ -166,9 +168,9 @@ pub fn first_string_data(data: &[u8]) -> Vec<u32> {
             }
             pos = next;
         }
-        return out;
+        return Some(out);
     }
-    Vec::new()
+    Some(Vec::new())
 }
 
 /// Offsets of the items in each (count, start) section, parsed back to back

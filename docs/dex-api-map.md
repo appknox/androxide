@@ -124,7 +124,7 @@ once.
 |---|---|
 | `DEX.get_classes()` | a list of `ClassDefItem`: `get_name()`, `get_superclassname()`, `get_interfaces()`, `get_access_flags_string()`, `get_methods()`, `get_fields()`, `str()`/`repr()` (`<dvm.ClassDefItem super->name>`); unknown attributes are `AttributeError` |
 | `DEX.get_class(name)` | the first class_def of that name in this DEX, or None |
-| `DEX.get_strings()`, `get_len_strings()` | androguard's `[i.get() for i in self.strings]`: the items of the map list's *first* STRING_DATA_ITEM section in file order (not string_ids order), MUTF-8 decoded as mutf8 1.1.0 does (lone surrogates kept); a string it can't decode is `"ANDROGUARD[INVALID_STRING] " + repr(bytes)`; `[]` without such a section. Built per call, nothing cached |
+| `DEX.get_strings()`, `get_len_strings()` | androguard's `[i.get() for i in self.strings]`: the items of the map list's *first* STRING_DATA_ITEM section in file order (not string_ids order), MUTF-8 decoded as mutf8 1.1.0 does (lone surrogates kept); a string it can't decode is `"ANDROGUARD[INVALID_STRING] " + repr(bytes)`; `[]` with a map list but no such section; `AttributeError: 'DEX' object has no attribute 'strings'` without a map list (androguard sets `strings` only with one). Built per call, nothing cached |
 | `DEX.get_encoded_methods()` | every class_def's methods in order; a class_data shared by several class_defs is listed once per class_def (equal handles) |
 | `DEX.find_methods_referencing(names, rules, include_unreadable=True)` | androxide extension, not androguard API (see below) |
 | `get_encoded_method_descriptor(cls, name, desc)`, `get_encoded_field_descriptor(cls, name, desc)` | androguard's lookup: `class + name + descriptor` concatenated (descriptor with spaces), last match in class_def order; done natively, nothing cached |
@@ -182,8 +182,9 @@ that walk over androguard's objects on each of `PARITY_APKS`.
   `<analysis.ExternalClass name>` (external) as `str()`.
 - `get_xref_from()`/`get_xref_to()` return a `set` of `(ClassAnalysis,
   MethodAnalysis, offset)`.
-- `ClassAnalysis.get_xref_from()`: androguard's dict `{caller
-  ClassAnalysis: {(REF_TYPE, caller MethodAnalysis, offset)}}`, keys in
+- `ClassAnalysis.get_xref_from()`: androguard's `defaultdict(set)`
+  `{caller ClassAnalysis: {(REF_TYPE, caller MethodAnalysis, offset)}}`
+  (a class that doesn't reference it reads as an empty set), keys in
   create_xref()'s first-reference order (every DEX, class_def, method and
   instruction in order). It holds the calls to the class's methods
   (invoke-{virtual..interface}[/range], the methods' own `get_xref_from()`,
@@ -290,7 +291,8 @@ returns the settings in use and how much is kept.
   class in both DEX files, two class_defs sharing a class_data, a
   per-method instruction walk); identity and AttributeError semantics;
   `get_strings()` on `dexobj_cases.STRINGS_CASES` (undecodable, surrogate,
-  NUL and 4-byte strings, a second STRING_DATA_ITEM section; goldens
+  NUL and 4-byte strings, a second STRING_DATA_ITEM section, no map list,
+  a map list without a string section; goldens
   `strings_goldens.py`, same script); `ClassAnalysis.get_xref_from()` of
   `dexobj_cases.XREF_CLASSES` (array const-class, self new-instance and
   self call, shared class_data, a class in both DEX files, a framework
@@ -342,6 +344,9 @@ returns the settings in use and how much is kept.
   the class sits in an irregular class (a class_def defined more than once,
   or sharing a class_data): `NotImplementedError`, counted in `GAPS`. Calls
   from such classes are rendered.
+- `ClassAnalysis.get_xref_from()` builds a new dict per call; androguard
+  returns its own `xreffrom`, so changes a caller makes to it persist there
+  and `is` holds between calls.
 - `ClassAnalysis.get_xref_to()`, `get_xref_new_instance()`,
   `get_xref_const_class()`: not implemented (`NotImplementedError`).
 - APK side (`APK`, `AXMLPrinter`, signing): `docs/apk-api-map.md`.
