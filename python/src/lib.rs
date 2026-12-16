@@ -206,6 +206,27 @@ impl Apk {
         Ok(out)
     }
 
+    /// `get_strings()` of DEX number `d`: androguard's `[i.get() for i in
+    /// self.strings]`, each decoded as `StringDataItem.get()` does; a string
+    /// mutf8 can't decode is "ANDROGUARD[INVALID_STRING] " + repr(bytes).
+    /// None without a map list (androguard's DEX then has no `strings`).
+    fn dex_strings<'py>(&self, py: Python<'py>, d: usize) -> PyResult<Option<Bound<'py, PyList>>> {
+        let dex = self.dex_at(d)?;
+        let Some(items) = dex.string_data_items() else { return Ok(None) };
+        let out = PyList::empty(py);
+        for raw in items {
+            let raw = raw.map_err(err)?;
+            match androxide_core::render::mutf8_decode(raw) {
+                Some(s) => out.append(py_str(py, &s)?)?,
+                None => {
+                    let r = PyBytes::new(py, raw).repr()?;
+                    out.append(format!("ANDROGUARD[INVALID_STRING] {}", r.to_str()?))?;
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// class_def `ci` of DEX number `d`, as androguard's ClassDefItem has it:
     /// (name, access flags string, superclass, interfaces, class_data_off
     /// (0 without class_data)). Raises ValueError where androguard's DEX()
@@ -1207,6 +1228,24 @@ impl Apk {
     /// one is stable.
     fn xref_from<'py>(&self, py: Python<'py>, key: &Bound<'py, PyAny>) -> PyResult<Bound<'py, PyList>> {
         self.xref_entries(py, key, true)
+    }
+
+    /// For ClassAnalysis.get_xref_from() of class `name`: (the referencing
+    /// classes in create_xref()'s first-reference order, its const-class /
+    /// new-instance references as (opcode, caller_sig, class_name,
+    /// method_name, descriptor, offset), whether one of those comes from an
+    /// irregular class). Calls to its methods are their own xrefs.
+    fn class_refs<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Bound<'py, PyTuple>> {
+        let refs = py.detach(|| model::class_refs(&self.idx, name));
+        let order = PyList::empty(py);
+        for n in &refs.order {
+            order.append(py_str(py, n)?)?;
+        }
+        let rows = PyList::empty(py);
+        for (op, e) in &refs.type_refs {
+            rows.append((*op, py_str(py, &e.sig)?, py_str(py, &e.class_name)?, py_str(py, &e.name)?, py_str(py, &e.descriptor)?, e.offset))?;
+        }
+        PyTuple::new(py, [order.into_any(), rows.into_any(), refs.irregular.into_pyobject(py)?.to_owned().into_any()])
     }
 
     /// MethodAnalysis.get_xref_to() of a method, shaped like xref_from().

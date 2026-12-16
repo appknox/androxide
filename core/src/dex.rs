@@ -187,6 +187,20 @@ impl Dex {
         if !self.strings_declared && !self.has_string_data(off) {
             bail!("string data at {off:#x} is not declared in the map list");
         }
+        self.string_data_at(off)
+    }
+
+    /// The strings androguard's `DEX.get_strings()` lists, as raw MUTF-8
+    /// bytes (no NUL): the first STRING_DATA_ITEM section's items in file
+    /// order (see `maplist::first_string_data`), not string_ids order. None
+    /// without a map list, where androguard's DEX has no `strings`.
+    pub fn string_data_items(&self) -> Option<impl Iterator<Item = Result<&[u8]>> + '_> {
+        let offs = crate::maplist::first_string_data(&self.data)?;
+        Some(offs.into_iter().map(move |off| self.string_data_at(off)))
+    }
+
+    /// Raw MUTF-8 bytes of the string_data_item at `off`, read in place.
+    fn string_data_at(&self, off: u32) -> Result<&[u8]> {
         let mut pos = off as usize;
         crate::maplist::ag_uleb128(&self.data, &mut pos)?; // utf16 length, unused
         let rest = self.data.get(pos..).ok_or_else(|| anyhow!("string data out of bounds"))?;

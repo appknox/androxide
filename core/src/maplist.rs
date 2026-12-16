@@ -104,11 +104,7 @@ impl Declared {
             ]);
         }
         let sd: Vec<(u32, usize)> = entries(STRING_DATA_ITEM).iter().map(|&(s, o)| (s, o as usize)).collect();
-        d.string_data = walk(data, &sd, false, |b, p| {
-            let mut p = p;
-            ag_uleb128(b, &mut p).ok()?;
-            memchr::memchr(0, b.get(p..)?).map(|n| p + n + 1)
-        });
+        d.string_data = walk(data, &sd, false, string_data_end);
         d.has_annotations_dir = !entries(ANNOTATIONS_DIRECTORY_ITEM).is_empty();
 
         // CODE_ITEM: MapItem.parse seeks to `offset + offset % 4` (not an
@@ -130,6 +126,51 @@ impl Declared {
         }
         d
     }
+}
+
+/// Where the string_data_item at `p` ends: its utf16 size (uleb128), then
+/// its bytes up to and including the NUL. None where androguard would raise.
+fn string_data_end(b: &[u8], p: usize) -> Option<usize> {
+    let mut p = p;
+    ag_uleb128(b, &mut p).ok()?;
+    memchr::memchr(0, b.get(p..)?).map(|n| p + n + 1)
+}
+
+/// Offsets of the string_data_items androguard's `DEX.strings` holds, in
+/// file order: `MapList.get_item_type()` returns the map list's *first*
+/// STRING_DATA_ITEM section, parsed item after item from its offset. Map
+/// entries are read as `Declared::parse` reads them (stopping at the first
+/// one that runs off the end). None without a map list (androguard's DEX then
+/// has no `strings` attribute); empty with a map but no such entry
+/// (`get_item_type()` gives None and `get_strings()` `[]`).
+pub fn first_string_data(data: &[u8]) -> Option<Vec<u32>> {
+    let map_off = u32_at(data, 52).unwrap_or(0) as usize;
+    if map_off == 0 {
+        return None;
+    }
+    let n = u32_at(data, map_off).unwrap_or(0) as usize;
+    for i in 0..n {
+        let o = map_off + 4 + 12 * i;
+        let (Ok(ty), Ok(size), Ok(off)) = (u16_at(data, o), u32_at(data, o + 4), u32_at(data, o + 8)) else {
+            break;
+        };
+        if ty != STRING_DATA_ITEM {
+            continue;
+        }
+        // Each item is at least 2 bytes and starts past the previous one,
+        // so this is bounded by the file size whatever `size` claims.
+        let mut out = Vec::new();
+        let mut pos = off as usize;
+        for _ in 0..size {
+            let Some(next) = string_data_end(data, pos) else { break };
+            if let Ok(o) = u32::try_from(pos) {
+                out.push(o);
+            }
+            pos = next;
+        }
+        return Some(out);
+    }
+    Some(Vec::new())
 }
 
 /// Offsets of the items in each (count, start) section, parsed back to back

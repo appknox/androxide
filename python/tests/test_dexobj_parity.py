@@ -65,6 +65,10 @@ def test_synthetic(tmp_path):
     assert K.views(*compat.analyze_apk(str(p))[1:]) == expected
 
 
+def test_strings_cases():
+    assert K.strings_views(AnalyzeAPK, DEX) == K.strings_views(AgAnalyzeAPK, AgDEX)
+
+
 @pytest.mark.skipif(not APKS, reason="set PARITY_APKS")
 @pytest.mark.parametrize("path", APKS)
 def test_apk(path):

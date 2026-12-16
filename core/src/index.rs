@@ -458,6 +458,11 @@ impl Index {
         self.sig_to_gid.get(&sig_hash(sig.as_bytes())).copied()
     }
 
+    /// The gid of a method by its signature hash (`method_hash`), if any.
+    pub fn gid_of_hash(&self, h: u64) -> Option<u32> {
+        self.sig_to_gid.get(&h).copied()
+    }
+
     /// (dex, method_idx, code_off) of a method defined in the APK with code.
     pub fn code_of(&self, gid: u32) -> Option<(&Dex, u32, u32)> {
         let (d, code_off) = (*self.def.get(gid as usize)?)?;

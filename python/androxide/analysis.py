@@ -30,10 +30,10 @@ from __future__ import annotations
 
 from . import _agerr, _native
 from ._analysis import Analysis as _Facade
-from ._analysis import ClassAnalysis, MethodAnalysis  # noqa: F401
+from ._analysis import REF_TYPE, ClassAnalysis, MethodAnalysis  # noqa: F401
 from .dex import DEX
 
-__all__ = ["Analysis", "ClassAnalysis", "MethodAnalysis"]
+__all__ = ["Analysis", "ClassAnalysis", "MethodAnalysis", "REF_TYPE"]
 
 
 class Analysis(_Facade):

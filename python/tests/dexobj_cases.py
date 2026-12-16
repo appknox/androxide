@@ -35,6 +35,8 @@ TM, HV, HV2, WVC, USE, APP, CONSTS, DUP, SHARE_A, SHARE_B = (
 CORDOVA = "Lorg/apache/cordova/CordovaWebView;"
 DEVICE = "Lorg/apache/cordova/Device;"
 INTENT = "Landroid/content/Intent;"
+XREF = "Lcom/app/Xref;"
+MPM = "Landroid/media/projection/MediaProjectionManager;"
 
 
 def code(*parts):
@@ -76,6 +78,10 @@ def static_call(owner, name, ret, params, *regs):
 
 def virt(owner, name, ret="V", params=(), *regs):
     return lambda c: invoke(0x6E, c.m(owner, name, ret, params), *(regs or range(1 + len(params))))
+
+
+def const_cls(ty):
+    return lambda c: F.const_class(0, c.t(ty))
 
 
 def const_str(text, reg=0):
@@ -136,6 +142,16 @@ def dex1():
         cls(DUP, direct=[init()], virtual=[m("first", const_str("dup-1"))]),
         cls(SHARE_A, direct=[init()], virtual=[m("shared", const_str("share-a"), virt(USE, "plain"))]),
         cls(SHARE_B, direct=[init()], virtual=[m("unused", const_str("share-b"))]),
+        # ClassAnalysis.get_xref_from() shapes: const-class of an array type
+        # (counts for its element class), new-instance of its own class
+        # (skipped), a call to its own method (not skipped) and a framework
+        # call as the analyzer looks for.
+        cls(XREF, direct=[init()], virtual=[
+            m("arr", const_cls("[[Lcom/app/TM;")),
+            m("selfNew", new(XREF)),
+            m("selfCall", virt(XREF, "arr")),
+            m("project", virt(MPM, "getMediaProjection", "Landroid/media/projection/MediaProjection;",
+                              ("I", INTENT), 1, 2, 3))]),
     ]
 
 
@@ -237,6 +253,18 @@ def _ma(ma):
             _xrefs(ma.get_xref_from()), _xrefs(ma.get_xref_to()))
 
 
+XREF_CLASSES = [TM, HV, USE, DUP, SHARE_A, INTENT, MPM, APP, XREF, "Lcom/app/Nope;"]
+
+
+def _cxrefs(ca):
+    """ClassAnalysis.get_xref_from() in its key order, each caller's set as a
+    sorted list of (int(kind), kind's type name, repr(MethodAnalysis), off)."""
+    if ca is None:
+        return None
+    return [(repr(caller), sorted((int(kind), type(kind).__name__, repr(ma), off) for kind, ma, off in refs))
+            for caller, refs in ca.get_xref_from().items()]
+
+
 def taint(dx, *pattern):
     """For every find_methods() match, each caller in get_xref_from():
     (klass.name, str(method), index) (a set: sorted), plus the instruction
@@ -259,6 +287,8 @@ def views(d, dx):
         per_dex.append({
             "classes": [class_view(c) for c in classes],
             "names": vm.get_classes_names(),
+            "strings": vm.get_strings(),
+            "len_strings": vm.get_len_strings(),
             "encoded_methods": [str(e) for e in methods],
             "distinct_methods": len(set(methods)),
             "get_class": [None if (c := vm.get_class(n)) is None else str(c) for n in (TM, DUP, "Lcom/app/Nope;")],
@@ -281,6 +311,7 @@ def views(d, dx):
                                    [(repr(fa), field_view(fa.get_field())) for fa in ca.get_fields()])
     out["classes"] = vm_classes
     out["tls_candidates"] = tls_candidates(d)
+    out["class_xref_from"] = {n: _cxrefs(dx.get_class_analysis(n)) for n in XREF_CLASSES}
     return out
 
 
@@ -338,6 +369,7 @@ def apk_views(d, dx, sample=300):
                          [_em_light(e) for e in c.get_methods()], [field_view(f) for f in c.get_fields()])
                         for c in classes],
             "n_methods": len(methods),
+            "strings": vm.get_strings(),
             "distinct_methods": len(set(methods)),
             "method_descriptor": [str(vm.get_encoded_method_descriptor(e.get_class_name(), e.get_name(),
                                                                        e.get_descriptor())) for e in methods[:sample]],
@@ -348,6 +380,7 @@ def apk_views(d, dx, sample=300):
         })
     out["dex"] = per_dex
     out["find_methods"] = [[_ma(ma) for ma in dx.find_methods(*f)] for f in FIND if f[0] != ".*"]
+    out["class_xref_from"] = [(ca.name, _cxrefs(ca)) for ca in list(dx.get_classes())[:sample]]
     out["taint"] = [taint(dx, *f) for f in FIND[:8]]
     vm_classes = []
     for ca in dx.get_classes():
@@ -360,4 +393,69 @@ def apk_views(d, dx, sample=300):
                                [repr(fa) for fa in ca.get_fields()]))
     out["classes"] = vm_classes
     out["tls_candidates"] = tls_candidates(d)
+    return out
+
+
+# ── DEX.get_strings() edge cases ─────────────────────────────────────────────
+#
+# strict_cases._base() (a loadable dexbuild.base_spec()) with raw string_data
+# bytes the str-based fixture builder can't write: a 2-byte form cut short
+# (androguard's "ANDROGUARD[INVALID_STRING] ..." path), a lone surrogate, the
+# MUTF-8 two-byte NUL and a 4-byte UTF-8 form. "dup_section" also declares a
+# second STRING_DATA_ITEM map entry over the last two of them (androguard reads
+# only the first entry of a type).
+
+ODD_STRINGS = [b"bad\xc3", b"\xed\xa0\x80", b"\xc0\x80x", b"\xf0\x9f\x98\x80"]
+
+
+def strings_dex(dup_section: bool = False) -> bytes:
+    from strict_cases import _base
+    import dexbuild as DB
+
+    sp = _base()
+    sp["strings"] = sp["strings"] + ODD_STRINGS
+    if dup_section:
+        at = len(sp["strings"]) - 2
+        sp["map_hook"] = lambda e, L: e.append([DB.STRING_DATA, 2, L[f"str{at}"]])
+    return DB.build(sp)[0]
+
+
+STRINGS_CASES = {
+    "odd": lambda: _apk_raw(strings_dex()),
+    "dup_section": lambda: _apk_raw(strings_dex(dup_section=True)),
+}
+
+
+def _no_map() -> bytes:
+    from strict_cases import _built
+    return _built(patch=lambda b, L: struct.pack_into("<I", b, 52, 0))
+
+
+def _no_string_section() -> bytes:
+    from strict_cases import _built, _drop
+    import dexbuild as DB
+    return _built(map_hook=_drop(DB.STRING_DATA))
+
+
+# DEX files only a standalone DEX() loads (Analysis.add() rejects them):
+# androguard sets DEX.strings only when there is a map list, so get_strings()
+# is an AttributeError without one, and [] with a map but no STRING_DATA_ITEM.
+STANDALONE_STRINGS_CASES = {"no_map": _no_map, "no_string_section": _no_string_section}
+
+
+def _strings_of(vms) -> list:
+    return [(vm.get_strings(), vm.get_len_strings()) for vm in vms]
+
+
+def strings_views(analyze, dex_cls) -> dict:
+    """{case: [(get_strings(), get_len_strings()) per DEX]}, or (exception
+    name, message) for what loading or asking raised."""
+    out = {}
+    cases = [(n, lambda mk=mk: analyze(mk(), raw=True)[1]) for n, mk in STRINGS_CASES.items()]
+    cases += [(n, lambda mk=mk: [dex_cls(mk())]) for n, mk in STANDALONE_STRINGS_CASES.items()]
+    for name, load in cases:
+        try:
+            out[name] = _strings_of(load())
+        except Exception as e:  # recorded: the parity is in which error
+            out[name] = (type(e).__name__, str(e))
     return out

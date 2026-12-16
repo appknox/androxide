@@ -42,14 +42,34 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
+import collections
 from collections import Counter
+from enum import IntEnum
 from typing import Iterator
 
 import androxide
 from androxide import _arscconfig
 from androxide import dex as _dex
 
-__all__ = ["analyze_apk", "Analysis", "ARSCParser", "GAPS", "NOTES"]
+__all__ = ["analyze_apk", "Analysis", "ARSCParser", "GAPS", "NOTES", "REF_TYPE"]
+
+
+class REF_TYPE(IntEnum):
+    """androguard 4.1.3's ``REF_TYPE``: the opcode of the instruction behind
+    a ClassAnalysis xref (``get_xref_from()`` values)."""
+
+    REF_NEW_INSTANCE = 0x22
+    REF_CLASS_USAGE = 0x1C
+    INVOKE_VIRTUAL = 0x6E
+    INVOKE_SUPER = 0x6F
+    INVOKE_DIRECT = 0x70
+    INVOKE_STATIC = 0x71
+    INVOKE_INTERFACE = 0x72
+    INVOKE_VIRTUAL_RANGE = 0x74
+    INVOKE_SUPER_RANGE = 0x75
+    INVOKE_DIRECT_RANGE = 0x76
+    INVOKE_STATIC_RANGE = 0x77
+    INVOKE_INTERFACE_RANGE = 0x78
 
 #: attribute -> number of times something asked for it and got
 #: NotImplementedError.
@@ -453,6 +473,18 @@ class ExternalMethod:
         raise AttributeError(f"'ExternalMethod' object has no attribute '{attr}'")
 
 
+def _xref_tuples(dx, rows) -> list:
+    """Native xref rows (sig, class_name, method_name, descriptor, offset[,
+    key, method_class]) as androguard's (ClassAnalysis, MethodAnalysis,
+    offset) tuples."""
+    out = []
+    for row in rows:
+        sig, cls, name, desc, off = row[:5]
+        key, mcls = (row[5], row[6]) if len(row) > 5 else (None, None)
+        out.append((dx.get_class_analysis(cls), MethodAnalysis(dx, cls, sig, name, desc, key=key, mcls=mcls), off))
+    return out
+
+
 class MethodAnalysis(_Loud):
     """One method. Built either from a full class_methods() row or, for an
     xref endpoint, from (class, sig, name, descriptor, key); the rest of the
@@ -538,13 +570,7 @@ class MethodAnalysis(_Loud):
         return hash((id(self._dx), self._key))
 
     def _xrefs(self, rows):
-        dx = self._dx
-        out = []
-        for row in rows:
-            sig, cls, name, desc, off = row[:5]
-            key, mcls = (row[5], row[6]) if len(row) > 5 else (None, None)
-            out.append((dx.get_class_analysis(cls), MethodAnalysis(dx, cls, sig, name, desc, key=key, mcls=mcls), off))
-        return out
+        return _xref_tuples(self._dx, rows)
 
     def get_xref_from(self):
         # androguard returns a set, iterated in hash-by-id (memory address)
@@ -766,6 +792,31 @@ class ClassAnalysis(_Loud):
 
     def is_external(self) -> bool:
         return self._external
+
+    def get_xref_from(self) -> dict:
+        """androguard's ``defaultdict(set)`` ``{caller ClassAnalysis:
+        {(REF_TYPE, caller MethodAnalysis, offset)}}`` (a new one per call;
+        androguard returns its own): the calls to this class's methods (their
+        own ``get_xref_from()``, with each call's opcode) and its const-class /
+        new-instance uses, keyed in create_xref()'s first-reference order. A
+        const-class / new-instance in an irregular class (a class_def defined
+        more than once or sharing a class_data) is not rendered: a gap."""
+        dx = self._dx
+        order, type_rows, irregular = dx._rs.class_refs(self.name)
+        if irregular:
+            _gap("ClassAnalysis", "get_xref_from(<const-class/new-instance in an irregular class>)")
+        refs: dict = {}
+        for ma in self.get_methods():
+            for caller, cma, off in ma.get_xref_from():
+                op = cma.get_method().get_instruction(0, off).get_op_value()
+                refs.setdefault(caller.name, set()).add((REF_TYPE(op), cma, off))
+        for op, *row in type_rows:
+            ((caller, cma, off),) = _xref_tuples(dx, [row])
+            refs.setdefault(caller.name, set()).add((REF_TYPE(op), cma, off))
+        out = collections.defaultdict(set)
+        for name in [n for n in order if n in refs] + [n for n in refs if n not in order]:
+            out[dx.get_class_analysis(name)] = refs[name]
+        return out
 
     def _method_rows(self):
         return self._dx._rs.class_methods(self.name) or []
