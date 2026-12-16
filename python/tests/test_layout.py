@@ -79,3 +79,13 @@ def test_androconf_matches_androguard():
     with pytest.raises(ag.InvalidResourceError) as theirs:
         ag.load_api_specific_resource_module("nope")
     assert str(ours.value) == str(theirs.value)
+
+
+def test_ref_type_matches_androguard():
+    """REF_TYPE has androguard 4.1.3's members and values, at its module path."""
+    from androxide.core.analysis.analysis import REF_TYPE
+    assert {m.name: m.value for m in REF_TYPE} == {
+        "REF_NEW_INSTANCE": 0x22, "REF_CLASS_USAGE": 0x1C, "INVOKE_VIRTUAL": 0x6E, "INVOKE_SUPER": 0x6F,
+        "INVOKE_DIRECT": 0x70, "INVOKE_STATIC": 0x71, "INVOKE_INTERFACE": 0x72, "INVOKE_VIRTUAL_RANGE": 0x74,
+        "INVOKE_SUPER_RANGE": 0x75, "INVOKE_DIRECT_RANGE": 0x76, "INVOKE_STATIC_RANGE": 0x77,
+        "INVOKE_INTERFACE_RANGE": 0x78}

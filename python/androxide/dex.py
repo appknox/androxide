@@ -1768,6 +1768,15 @@ class DEX(_Quiet):
     def get_classes_names(self, update: bool = False) -> list:
         return self._native().dex_class_names(self._d)
 
+    def get_strings(self) -> list:
+        """Every string of the DEX's string_data section, as androguard's
+        ``[i.get() for i in self.strings]``: file order, MUTF-8 decoded, an
+        undecodable one as ``"ANDROGUARD[INVALID_STRING] b'...'"``."""
+        return self._native().dex_strings(self._d)
+
+    def get_len_strings(self) -> int:
+        return len(self.get_strings())
+
     def get_len_classes(self) -> int:
         return self._native().dex_class_count(self._d)
 

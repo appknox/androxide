@@ -7,6 +7,8 @@ per-DEX object-model tests from androguard 4.1.3 (with mutf8 1.1.0):
   signed const-string/jumbo indices, "->" in class names)
 - python/tests/dexobj_goldens.py  (dexobj_cases.py: the object-model views,
   from AnalyzeAPK and from the manual load)
+- python/tests/strings_goldens.py (dexobj_cases.STRINGS_CASES: DEX.get_strings()
+  on undecodable strings and a second STRING_DATA_ITEM map entry)
 
 test_strict.py, test_sig.py and test_dexobj.py then run without
 androguard.
@@ -75,6 +77,7 @@ def main():
     views = SH.views(d, dx)
     assert SH.views(*manual(raw)) == views
     write("dexobj_goldens.py", "GOLDEN", views, "dexobj_cases.apk()")
+    write("strings_goldens.py", "GOLDEN", SH.strings_views(AnalyzeAPK), "dexobj_cases.STRINGS_CASES")
 
 
 if __name__ == "__main__":

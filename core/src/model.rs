@@ -1178,3 +1178,89 @@ mod tests {
         assert_eq!(idx.method_count(), 4);
     }
 }
+
+/// What `ClassAnalysis.get_xref_from()` needs beyond the method xrefs, for
+/// one class (see `class_refs`).
+#[derive(Default)]
+pub struct ClassRefs {
+    /// The classes that reference it, in create_xref()'s first-reference
+    /// order (the keys' order of androguard's `xreffrom` dict).
+    pub order: Vec<String>,
+    /// Its const-class (0x1c) / new-instance (0x22) references: (opcode,
+    /// the caller as an xref entry).
+    pub type_refs: Vec<(u8, XrefEntry)>,
+    /// Whether one of those comes from an irregular class's code, whose
+    /// caller isn't rendered here.
+    pub irregular: bool,
+}
+
+/// androguard's `create_xref()` walk (every DEX in order, every class_def,
+/// its methods direct then virtual, every instruction) restricted to the
+/// references to class `target`: const-class/new-instance of it (array types
+/// count for their element class; the class's own are skipped) and calls to
+/// its methods (invoke-{virtual..interface}[/range]). Methods androguard
+/// can't disassemble, or that the index can't identify, contribute nothing.
+/// A class_data shared by several class_defs is walked once per class_def, as
+/// androguard does. Built per call; nothing is kept.
+pub fn class_refs(idx: &Index, target: &str) -> ClassRefs {
+    let th = sig_hash(strip_arrays(target.as_bytes()));
+    let mut out = ClassRefs::default();
+    let mut seen: FxHashSet<String> = FxHashSet::default();
+    let mut local: Vec<(u8, u32, u32)> = Vec::new();
+    for (d, dex) in idx.dexes.iter().enumerate() {
+        let r = AgResolver { dex };
+        for c in 0..dex.class_count() {
+            let Ok(cd) = dex.class_def(c) else { continue };
+            if !dex.has_class_data(cd.class_data_off) {
+                continue;
+            }
+            let Ok(data) = dex.class_data(cd.class_data_off) else { continue };
+            let own = class_ref(dex, cd.class_idx);
+            let irregular = idx.irr.active() && idx.irr.def_at(d as u16, c as u32).is_some();
+            let mut cur: Option<String> = None;
+            for m in data.direct_methods.iter().chain(&data.virtual_methods) {
+                if m.code_off == 0 || method_hash(dex, m.idx) == 0 {
+                    continue;
+                }
+                let Ok(code) = dex.code(m.code_off) else { continue };
+                local.clear();
+                let mut dec = Decoder::new(code);
+                for ins in &mut dec {
+                    if ins.payload != 0 {
+                        continue;
+                    }
+                    match ins.op {
+                        0x1c | 0x22 if class_ref(dex, ins.idx) == Some(th) && own != Some(th) => {
+                            local.push((ins.op, m.idx, ins.off));
+                        }
+                        0x6e..=0x72 | 0x74..=0x78 => {
+                            let Ok((cidx, _, _)) = dex.method_id(ins.idx) else { continue };
+                            if class_ref(dex, cidx) == Some(th) && method_hash(dex, ins.idx) != 0 {
+                                local.push((ins.op, m.idx, ins.off));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if dec.invalid || local.is_empty() {
+                    continue;
+                }
+                let name = cur.get_or_insert_with(|| r.type_name(cd.class_idx));
+                if seen.insert(name.clone()) {
+                    out.order.push(name.clone());
+                }
+                for &(op, midx, off) in local.iter().filter(|(op, _, _)| matches!(op, 0x1c | 0x22)) {
+                    if irregular {
+                        out.irregular = true;
+                        continue;
+                    }
+                    let Some(gid) = idx.gid_of_hash(method_hash(dex, midx)) else { continue };
+                    let mut e = Vec::with_capacity(1);
+                    push_xref(idx, gid, off, &mut e);
+                    out.type_refs.extend(e.into_iter().map(|e| (op, e)));
+                }
+            }
+        }
+    }
+    out
+}
