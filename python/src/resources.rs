@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use pyo3::create_exception;
-use pyo3::exceptions::{PyException, PyValueError};
+use pyo3::exceptions::{PyException, PyKeyError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
 
@@ -142,6 +142,23 @@ impl Resources {
         self.analysed()?;
         let b = self.arsc.string_resources(package_name, locale).map_err(err)?;
         Ok(PyBytes::new(py, &b))
+    }
+
+    /// `get_strings_resources()`: every package's string resources in every
+    /// locale, as one XML document (bytes).
+    fn get_strings_resources<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        self.analysed()?;
+        let b = py.detach(|| self.arsc.strings_resources()).map_err(err)?;
+        Ok(PyBytes::new(py, &b))
+    }
+
+    /// `get_locales(package_name)`: the package's locales in first-seen
+    /// order ("\x00\x00" for the default). KeyError, as androguard, for a
+    /// package `_analyse()` didn't reach.
+    fn get_locales(&self, package_name: &str) -> PyResult<Vec<String>> {
+        self.analysed()?;
+        let locales = self.arsc.ag_locales(package_name).ok_or_else(|| PyKeyError::new_err(package_name.to_owned()))?;
+        Ok(locales.into_iter().map(str::to_owned).collect())
     }
 
     /// Every rid that has an entry (androguard's `resource_values` keys), sorted.

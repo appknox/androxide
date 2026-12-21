@@ -206,6 +206,27 @@ impl Apk {
         Ok(out)
     }
 
+    /// `get_strings()` of DEX number `d`: the first string_data section's
+    /// strings in file order, decoded as androguard's `StringDataItem.get()`
+    /// (mutf8; "ANDROGUARD[INVALID_STRING] b'...'" when that fails). None
+    /// when androguard's DEX has no `strings` (no map list).
+    fn dex_strings<'py>(&self, py: Python<'py>, d: usize) -> PyResult<Option<Bound<'py, PyList>>> {
+        let dex = self.dex_at(d)?;
+        let Some(raw) = py.detach(|| dex.ag_strings()) else { return Ok(None) };
+        let out = PyList::empty(py);
+        for s in raw {
+            if s.is_ascii() {
+                out.append(PyString::new(py, std::str::from_utf8(s).unwrap_or_default()))?;
+            } else {
+                match androxide_core::render::mutf8_decode(s) {
+                    Some(t) => out.append(py_str(py, &t)?)?,
+                    None => out.append(format!("ANDROGUARD[INVALID_STRING] {}", androxide_core::render::py_bytes_repr(s)))?,
+                }
+            }
+        }
+        Ok(Some(out))
+    }
+
     /// class_def `ci` of DEX number `d`, as androguard's ClassDefItem has it:
     /// (name, access flags string, superclass, interfaces, class_data_off
     /// (0 without class_data)). Raises ValueError where androguard's DEX()

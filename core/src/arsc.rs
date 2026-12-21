@@ -787,6 +787,13 @@ impl Arsc {
         p.and_then(|p| self.values.get(p)).map(|v| v.iter().map(|l| l.locale.as_str()).collect()).unwrap_or_default()
     }
 
+    /// `get_locales(package_name)` as androguard has it: None (its
+    /// KeyError) for a package `_analyse()` didn't reach or doesn't list.
+    pub fn ag_locales(&self, package: &str) -> Option<Vec<&str>> {
+        let p = self.packages.iter().position(|p| p.0 == package)?;
+        Some(self.values.get(p)?.iter().map(|l| l.locale.as_str()).collect())
+    }
+
     fn locale_values(&self, package: &str, locale: &str) -> Option<&LocaleValues> {
         let p = self.packages.iter().position(|p| p.0 == package)?;
         self.values.get(p)?.iter().find(|l| l.locale == locale)
@@ -1308,6 +1315,46 @@ impl Arsc {
         }
         let strings = d.into_strings();
         Ok(Some(out.into_iter().map(|(k, v)| (strings[k as usize].clone(), strings[v as usize].clone())).collect()))
+    }
+
+    /// `get_strings_resources()`, the UTF-8 bytes: every package, every
+    /// locale, values escaped with `xml.sax.saxutils.escape` (no CDATA,
+    /// unlike `get_string_resources`). A package `_analyse()` didn't reach
+    /// is androguard's KeyError from `get_locales()`.
+    pub fn strings_resources(&self) -> Result<Vec<u8>> {
+        let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<packages>\n");
+        for (p, (pname, _)) in self.packages.iter().enumerate() {
+            let Some(locales) = self.values.get(p) else { bail!("KeyError: {pname:?}") };
+            out.push_str("<package name=\"");
+            out.push_str(pname);
+            out.push_str("\">\n");
+            for lv in locales {
+                out.push_str("<locale value=");
+                out.push_str(&crate::classes::py_str_repr(&lv.locale));
+                out.push_str(">\n<resources>\n");
+                for (name, value) in self.string_values(pname, &lv.locale)?.unwrap_or_default() {
+                    out.push_str("<string name=\"");
+                    out.push_str(&name);
+                    out.push_str("\">");
+                    for c in value.chars() {
+                        match c {
+                            '&' => out.push_str("&amp;"),
+                            '<' => out.push_str("&lt;"),
+                            '>' => out.push_str("&gt;"),
+                            c => out.push(c),
+                        }
+                    }
+                    out.push_str("</string>\n");
+                    if out.len() > MAX_XML_BYTES {
+                        bail!("string resources XML exceeds {MAX_XML_BYTES} bytes");
+                    }
+                }
+                out.push_str("</resources>\n</locale>\n");
+            }
+            out.push_str("</package>\n");
+        }
+        out.push_str("</packages>\n");
+        Ok(out.into_bytes())
     }
 
     /// `get_string(package_name, name, locale)`: the first `[name, value]`

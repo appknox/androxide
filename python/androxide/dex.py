@@ -1768,6 +1768,12 @@ class DEX(_Quiet):
     def get_classes_names(self, update: bool = False) -> list:
         return self._native().dex_class_names(self._d)
 
+    def get_strings(self) -> list:
+        strings = self._native().dex_strings(self._d)
+        if strings is None:
+            raise AttributeError("'DEX' object has no attribute 'strings'")
+        return strings
+
     def get_len_classes(self) -> int:
         return self._native().dex_class_count(self._d)
 
