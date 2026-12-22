@@ -236,7 +236,9 @@ More detail:
   handlers it can't match; code cut to an odd length), and what
   `create_xref()` raises, in androguard's order across DEX files.
   `RecursionError` from nested encoded values comes at the nesting depth
-  androguard's would, given the caller's stack and recursion limit.
+  androguard's would, with its message, given the caller's stack and
+  recursion limit (on CPython 3.12+ and on 3.11, which counts recursion
+  differently; CI tests both).
   `core/src/agload.rs` follows androguard's steps over the raw bytes;
   [`docs/dex-api-map.md`](docs/dex-api-map.md) lists them.
   `AnalyzeAPK(..., tolerant=True)` / `Apk(path, tolerant=True)` (not

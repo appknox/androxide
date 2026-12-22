@@ -8,7 +8,7 @@ use androxide_core::dex::Dex;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let st = agload::load(data, 970, 6650).ok();
+    let st = agload::load(data, androxide_core::apk::DEFAULT_BUDGET).ok();
     if let Ok(dex) = Dex::parse(data.to_vec()) {
         if let Some(st) = &st {
             if agload::add_error(st, &dex).is_none() {

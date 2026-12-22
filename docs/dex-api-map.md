@@ -103,6 +103,19 @@ depths, both paths, arrays and annotations; the one assumption is that
 loguru has no handler on that path, as androguard's own `set_log` above
 DEBUG leaves it).
 
+Before CPython 3.12 (3.10, 3.11) there is no separate C limit: one counter
+is spent by every Python frame, every class instantiation (its call from
+C) and every builtin call while it runs (`buff.tell()`, `Struct.unpack`,
+...), and list comprehensions run in frames of their own (3.12 inlines
+them). `DEX()` and `AnalyzeAPK` then measure that one counter (plain
+nested calls until RecursionError, under the limit as it is) and the
+native walk counts what androguard's code spends of it. When the counter
+runs out in a call into C, the message is androguard's `'maximum
+recursion depth exceeded while calling a Python object'`
+(`test_strict_parity.py::test_recursion_depth_by_leaf`: every kind of
+innermost value, 7 consecutive caller depths; exact on 3.11, measured
+there).
+
 Importing `androguard.misc` or `androguard.decompiler` raises the recursion
 limit to 5000 (`sys.setrecursionlimit` in
 `androguard/decompiler/__init__.py`), and so does importing

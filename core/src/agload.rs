@@ -23,13 +23,15 @@
 //!
 //! Python recursion: nested encoded values (arrays in arrays, annotations in
 //! annotations) recurse in androguard, which hits RecursionError at some
-//! depth: Python's recursion limit (frames), or CPython 3.12's separate C
-//! recursion limit (each nested instantiation counts). The caller passes
-//! how many frames and how many C units are left at the frame of
-//! `DEX.__init__`; each function androguard enters on that path is counted,
-//! so the RecursionError comes where androguard's does (assuming loguru has
-//! no handler, as `set_log` with a level above DEBUG leaves the logging
-//! calls on that path).
+//! depth. CPython 3.12+ has two limits: the recursion limit (frames) and a
+//! separate C recursion limit (each nested instantiation counts). Before
+//! 3.12 there is one counter, which every frame and every instantiation's
+//! call from C (`type.__call__`) spends. The caller passes what is left at
+//! the frame of `DEX.__init__` as a [`Budget`] of either kind; each
+//! function androguard enters on that path is counted, so the
+//! RecursionError comes where androguard's does (assuming loguru has no
+//! handler, as `set_log` with a level above DEBUG leaves the logging calls
+//! on that path).
 
 use dex_bytecode::DexError;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -57,8 +59,11 @@ pub enum AgErr {
     IndexStr,
     /// `AttributeError("'obj' object has no attribute 'name'")`.
     Attr { obj: &'static str, name: &'static str },
-    /// `RecursionError('maximum recursion depth exceeded')`.
-    Recursion,
+    /// `RecursionError('maximum recursion depth exceeded')`; before
+    /// CPython 3.12, `calling` when an instantiation's call from C trips
+    /// the limit (`'maximum recursion depth exceeded while calling a Python
+    /// object'`).
+    Recursion { calling: bool },
     /// androguard never returns: a string_data_item without a terminating
     /// NUL before the end of the file loops forever in
     /// `read_null_terminated_string` (its list grows until MemoryError).
@@ -334,6 +339,22 @@ impl AgState {
     }
 }
 
+/// C calls `buff.tell()` makes on androguard's `io.BufferedReader`.
+const TELL: i64 = 2;
+
+/// The recursion androguard has left at the frame of its `DEX.__init__`.
+#[derive(Clone, Copy, Debug)]
+pub enum Budget {
+    /// CPython 3.12+: `frames` more Python frames (`sys.getrecursionlimit()`
+    /// minus the depth of that frame), and `c_units` of the separate C
+    /// recursion limit (see `Load::enter`).
+    Split { frames: i64, c_units: i64 },
+    /// Before CPython 3.12: `units` of the one recursion counter, which
+    /// each Python frame spends one of, and each instantiation one more for
+    /// its call from C.
+    Shared { units: i64 },
+}
+
 /// Parse state while emulating `DEX()`.
 struct Load<'a> {
     buf: Buf<'a>,
@@ -346,18 +367,13 @@ struct Load<'a> {
     proto_done: FxHashSet<u32>,
     /// Item offsets of the last ENCODED_ARRAY_ITEM section.
     enc_arrays: FxHashSet<u64>,
-    /// Frames left above `DEX.__init__` (its own frame is depth 0).
-    max_depth: i64,
-    /// C recursion budget left inside `DEX.__init__`, in units of
-    /// CPython 3.12's C recursion counter (see `enter`).
-    c_budget: i64,
+    /// Recursion left at `DEX.__init__` (its own frame is depth 0).
+    budget: Budget,
 }
 
-/// Steps through androguard 4.1.3's `DEX(buff)` on `data`; `max_depth` is
-/// how many Python frames deeper than `DEX.__init__`'s androguard may go
-/// (`sys.getrecursionlimit()` minus the depth of that frame), `c_budget`
-/// how many C recursion units are left there (see `Load::enter`).
-pub fn load(data: &[u8], max_depth: i64, c_budget: i64) -> R<AgState> {
+/// Steps through androguard 4.1.3's `DEX(buff)` on `data`; `budget` is the
+/// recursion left at the frame of `DEX.__init__`.
+pub fn load(data: &[u8], budget: Budget) -> R<AgState> {
     if let Some(e) = crate::apk::androguard_header_check(data, true) {
         return Err(AgErr::Header { not_implemented: e.not_implemented, message: e.message });
     }
@@ -369,8 +385,7 @@ pub fn load(data: &[u8], max_depth: i64, c_budget: i64) -> R<AgState> {
         protos: Vec::new(),
         proto_done: FxHashSet::default(),
         enc_arrays: FxHashSet::default(),
-        max_depth,
-        c_budget,
+        budget,
     };
     if map_off == 0 {
         l.st.no_map = true;
@@ -520,12 +535,15 @@ impl Load<'_> {
             }
             ANNOTATION_ITEM => {
                 self.buf.seek(offset);
+                // AnnotationItem at (4, 4), from a list comprehension.
+                let c = self.comp();
                 for _ in 0..size {
-                    // AnnotationItem (4, 4): get_byte -> packer (6, 5)
-                    self.enter(6, 5)?;
+                    self.call(4 + c, 4, TELL)?; // buff.tell()
+                    // get_byte -> packer (6, 5)
+                    self.enter(6 + c, 5)?;
                     self.buf.u8()?; // visibility
-                    self.enter(5, 6)?;
-                    self.encoded_annotation(5, 6)?;
+                    self.inst(5 + c, 6)?;
+                    self.encoded_annotation(5 + c, 6)?;
                 }
             }
             ANNOTATION_SET_ITEM => {
@@ -596,11 +614,14 @@ impl Load<'_> {
             ENCODED_ARRAY_ITEM => {
                 self.buf.seek(offset);
                 let mut v = FxHashSet::default();
+                // EncodedArrayItem at (4, 4), from a list comprehension.
+                let c = self.comp();
                 for _ in 0..size {
                     let at = self.buf.tell();
-                    // EncodedArrayItem (4, 4) -> EncodedArray (5, 6)
-                    self.enter(5, 6)?;
-                    self.encoded_array(5, 6)?;
+                    self.call(4 + c, 4, TELL)?; // buff.tell()
+                    // -> EncodedArray (5, 6)
+                    self.inst(5 + c, 6)?;
+                    self.encoded_array(5 + c, 6)?;
                     v.insert(at);
                 }
                 self.enc_arrays = v;
@@ -631,18 +652,86 @@ impl Load<'_> {
     }
 
     /// Entering a Python frame `r` frames below `DEX.__init__`'s, with `u`
-    /// units of C recursion used since. CPython 3.12 counts two units for
-    /// an instantiation (`type.__call__`, then the eval loop entered for
-    /// `__init__`) and one for a property getter or `__getitem__` run from
-    /// C; a plain Python call counts none. Either limit raises the same
-    /// RecursionError.
+    /// units of C recursion used since, run from C as a property getter or
+    /// `__getitem__`. CPython 3.12 counts two C units for an instantiation
+    /// (`type.__call__`, then the eval loop entered for `__init__`) and one
+    /// for a property getter or `__getitem__` run from C; a plain Python
+    /// call counts none. Either limit raises the same RecursionError.
+    ///
+    /// Before 3.12 the one counter is spent by every frame (`r`) and by
+    /// every instantiation in progress (its `type.__call__`), and nothing
+    /// else on these paths. Along a nesting path `u` only grows by two, one
+    /// instantiation each, and the getter's one unit is a leaf on top, so
+    /// `u / 2` is the number of instantiations in progress.
     fn enter(&self, r: i64, u: i64) -> R<()> {
-        if r > self.max_depth || u > self.c_budget { Err(AgErr::Recursion) } else { Ok(()) }
+        let over = match self.budget {
+            Budget::Split { frames, c_units } => r > frames || u > c_units,
+            Budget::Shared { units } => r + u / 2 > units,
+        };
+        if over { Err(AgErr::Recursion { calling: false }) } else { Ok(()) }
     }
 
-    /// A Python-only call (no C units) at depth `r`.
-    fn depth(&self, r: i64) -> R<()> {
-        if r > self.max_depth { Err(AgErr::Recursion) } else { Ok(()) }
+    /// Instantiating a class whose `__init__` frame is at (`r`, `u`), from
+    /// the frame at (`r - 1`, `u - 2`). Before 3.12 its `type.__call__`
+    /// spends a unit before that frame does, and tripping the limit there
+    /// gives RecursionError's "while calling a Python object" message.
+    fn inst(&self, r: i64, u: i64) -> R<()> {
+        if matches!(self.budget, Budget::Shared { units } if r - 1 + u / 2 > units) {
+            return Err(AgErr::Recursion { calling: true });
+        }
+        self.enter(r, u)
+    }
+
+    /// A call to a builtin from the frame at (`r`, `u`) going `k` calls into
+    /// C (`buff.tell()`: BufferedReader.tell, then the raw stream's). Before
+    /// CPython 3.12 each spends a unit while it runs, and tripping the
+    /// limit there says "while calling a Python object"; 3.12 doesn't count
+    /// them.
+    fn call(&self, r: i64, u: i64, k: i64) -> R<()> {
+        if matches!(self.budget, Budget::Shared { units } if r + u / 2 + k > units) {
+            return Err(AgErr::Recursion { calling: true });
+        }
+        Ok(())
+    }
+
+    /// A ClassManager lookup (`get_raw_string`, `get_type`, `get_field`,
+    /// `get_method`) from `EncodedValue.__init__` at (`r`, `u`): `frames`
+    /// Python frames deep under CPython 3.12's rules. Before 3.12 builtin
+    /// calls count too: `shared` lists, in the order the lookup reaches
+    /// them, each new deepest point below that frame (units, whether a
+    /// builtin call or a frame), measured on 3.11 from 3 units on (the
+    /// `get_byte` before it already reaches 2).
+    fn lookup(&self, r: i64, u: i64, frames: i64, shared: &[(i64, bool)]) -> R<()> {
+        let Budget::Shared { units } = self.budget else {
+            return self.depth(r + frames, u);
+        };
+        for &(k, calling) in shared {
+            if r + u / 2 + k > units {
+                return Err(AgErr::Recursion { calling });
+            }
+        }
+        Ok(())
+    }
+
+    /// The frame a list comprehension runs in: none since CPython 3.12,
+    /// which inlines them (PEP 709), one before. androguard builds the
+    /// items of a map section and the values of an encoded array or
+    /// annotation in comprehensions.
+    fn comp(&self) -> i64 {
+        match self.budget {
+            Budget::Split { .. } => 0,
+            Budget::Shared { .. } => 1,
+        }
+    }
+
+    /// A Python-only call at depth `r`, from a frame with `u` C units used
+    /// (no C units of its own).
+    fn depth(&self, r: i64, u: i64) -> R<()> {
+        let over = match self.budget {
+            Budget::Split { frames, .. } => r > frames,
+            Budget::Shared { units } => r + u / 2 > units,
+        };
+        if over { Err(AgErr::Recursion { calling: false }) } else { Ok(()) }
     }
 
     /// `ClassManager.get_type_list(off)`.
@@ -753,9 +842,12 @@ impl Load<'_> {
 
     /// `EncodedArray.__init__` running at (`r`, `u`).
     fn encoded_array(&mut self, r: i64, u: i64) -> R<()> {
+        self.call(r, u, TELL)?; // buff.tell()
         let n = self.uleb_at(r, u)?;
+        // [EncodedValue(...) for _ in range(size)]
+        let r = r + self.comp();
         for _ in 0..n {
-            self.enter(r + 1, u + 2)?;
+            self.inst(r + 1, u + 2)?;
             self.encoded_value(r + 1, u + 2)?;
         }
         Ok(())
@@ -763,13 +855,17 @@ impl Load<'_> {
 
     /// `EncodedAnnotation.__init__` running at (`r`, `u`).
     fn encoded_annotation(&mut self, r: i64, u: i64) -> R<()> {
+        self.call(r, u, TELL)?; // buff.tell()
         self.uleb_at(r, u)?; // type_idx
         let n = self.uleb_at(r, u)?;
+        // [AnnotationElement(...) for _ in range(size)]
+        let r = r + self.comp();
         for _ in 0..n {
             // AnnotationElement at (r + 1, u + 2)
-            self.enter(r + 1, u + 2)?;
+            self.inst(r + 1, u + 2)?;
+            self.call(r + 1, u + 2, TELL)?; // buff.tell()
             self.uleb_at(r + 1, u + 2)?; // name_idx
-            self.enter(r + 2, u + 4)?;
+            self.inst(r + 2, u + 4)?;
             self.encoded_value(r + 2, u + 4)?;
         }
         Ok(())
@@ -783,41 +879,41 @@ impl Load<'_> {
         let ty = val & 0x1f;
         match ty {
             0x02..=0x16 => {
-                self.depth(r + 1)?; // _getintvalue
+                self.depth(r + 1, u)?; // _getintvalue
                 self.buf.read(arg + 1);
             }
             0x17 => {
                 self.buf.read(arg + 1);
-                self.depth(r + 1)?;
+                self.depth(r + 1, u)?;
                 // get_raw_string -> StringDataItem.get
-                self.depth(r + 2)?;
+                self.lookup(r, u, 2, &[(3, true)])?;
                 self.st.get_string()?;
             }
             0x18 => {
                 self.buf.read(arg + 1);
                 // get_type -> get_type_ref -> TypeHIdItem.get; get_string ->
                 // get_raw_string -> StringDataItem.get
-                self.depth(r + 4)?;
+                self.lookup(r, u, 4, &[(3, true), (4, false), (5, true)])?;
                 self.st.get_type()?;
             }
             0x19 | 0x1b => {
                 self.buf.read(arg + 1);
                 // get_field -> get_field_ref -> FieldHIdItem.get; get_list
                 // -> get_class_name ...
-                self.depth(r + 3)?;
+                self.lookup(r, u, 3, &[(3, true)])?;
                 self.st.need(FIELD_ID_ITEM)?;
             }
             0x1a => {
                 self.buf.read(arg + 1);
-                self.depth(r + 3)?;
+                self.lookup(r, u, 3, &[(3, true)])?;
                 self.st.need(METHOD_ID_ITEM)?;
             }
             0x1c => {
-                self.enter(r + 1, u + 2)?;
+                self.inst(r + 1, u + 2)?;
                 self.encoded_array(r + 1, u + 2)?;
             }
             0x1d => {
-                self.enter(r + 1, u + 2)?;
+                self.inst(r + 1, u + 2)?;
                 self.encoded_annotation(r + 1, u + 2)?;
             }
             0x00 => {
@@ -827,7 +923,7 @@ impl Load<'_> {
             0x1e | 0x1f => {}
             _ => {
                 // logger.warning -> Logger._log (no handler: returns)
-                self.depth(r + 2)?;
+                self.depth(r + 2, u)?;
             }
         }
         Ok(())

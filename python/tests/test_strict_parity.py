@@ -41,13 +41,13 @@ def _at_depth(n, f, *args):
     return f(*args) if n == 0 else _at_depth(n - 1, f, *args)
 
 
-def _deepest(load, kind, depth):
+def _deepest(load, kind, depth, leaf=b"\x1e"):
     """The deepest nesting `load` accepts without RecursionError, called
     `depth` frames down, and the outcome one level deeper."""
     section = 0x2005 if kind == "array" else 0x2004
 
     def mk(n):
-        return K._built(patch=K._append_section(section, K._nested(n, kind)))
+        return K._built(patch=K._append_section(section, K._nested(n, kind, leaf)))
 
     lo, hi = 1, 1500
     while lo < hi:
@@ -73,3 +73,20 @@ def test_recursion_depth(kind, depth):
 
     assert _deepest(dex(DEX), kind, depth) == _deepest(dex(AgDEX), kind, depth)
     assert _deepest(apk(AnalyzeAPK), kind, depth) == _deepest(apk(AgAnalyzeAPK), kind, depth)
+
+
+@pytest.mark.parametrize("leaf", list(K.LEAVES))
+@pytest.mark.parametrize("kind", ["array", "annotation"])
+@pytest.mark.parametrize("depth", range(7))
+def test_recursion_depth_by_leaf(kind, leaf, depth):
+    """Every kind of innermost value, at consecutive stack depths: before
+    CPython 3.12 the one recursion counter can run out at any step of a
+    nesting level (a frame, a class call, a builtin call such as
+    buff.tell() or a ClassManager lookup's), and which step decides both the
+    nesting depth and the message. A level spends 5 units for arrays and 7
+    for annotations on 3.11, so 7 consecutive depths reach every step."""
+    def dex(cls):
+        return lambda raw: (cls(raw), None)[1]
+
+    raw = K.LEAVES[leaf]
+    assert _deepest(dex(DEX), kind, depth, raw) == _deepest(dex(AgDEX), kind, depth, raw)

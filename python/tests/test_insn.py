@@ -5,6 +5,7 @@ lookup, against goldens from androguard 4.1.3 (insn_goldens.py, generated
 once by scripts/gen_insn_goldens.py).
 """
 
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -22,7 +23,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 import androguard_compat as compat  # noqa: E402
 
 
+
+def _struct_wording(x):
+    """The goldens were generated on CPython 3.12, whose struct.error for
+    a negative number packed as 'I' (the invalid string index -2**31 below)
+    names the range; 3.11 says "argument out of range". androxide raises
+    the running Python's own wording, as androguard does, so compare
+    against that."""
+    if isinstance(x, str):
+        return _I_NEGATIVE if x == _I_NEGATIVE_312 else x
+    if isinstance(x, (tuple, list)):
+        return type(x)(_struct_wording(v) for v in x)
+    if isinstance(x, dict):
+        return {k: _struct_wording(v) for k, v in x.items()}
+    return x
+
+
+_I_NEGATIVE_312 = "'I' format requires 0 <= number <= 4294967295"
+try:
+    struct.pack("<I", -1)
+except struct.error as _e:
+    _I_NEGATIVE = str(_e)
+
 G = {k: dict(g, insns=[expand(i, T) for i in g["insns"]]) if "insns" in g else g for k, g in COMPACT.items()}
+G = _struct_wording(G)
 
 
 @pytest.fixture(scope="module")

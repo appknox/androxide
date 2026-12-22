@@ -1690,7 +1690,7 @@ class DEX(_Quiet):
                  "_ag_add", "_ag_xref", "__weakref__")
 
     def __init__(self, buff, decompiler=None, config=None, using_api=None):
-        load, add, xref = _native._dex_check(buff, _agerr.max_depth(_sys._getframe(0)), _agerr.c_units())
+        load, add, xref = _native._dex_check(buff, **_agerr.budget(_sys._getframe(0)))
         if load is not None:
             raise _agerr.make(load)
         self._init(None, None)
