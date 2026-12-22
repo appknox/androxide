@@ -117,12 +117,14 @@ jobs:
   # The aarch64 Linux wheel is built but not executed here (no arm64 runner
   # assumed); see docs/ci.md.
   test:
-    name: Test wheel (${{ matrix.os }})
+    name: Test wheel (${{ matrix.os }}, Python ${{ matrix.python }})
     needs: [build-linux, build-macos]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12"]
         include:
           - os: ubuntu-latest
             artifact: wheels-linux-x86_64
@@ -134,7 +136,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: actions/download-artifact@v8
         with:
           name: ${{ matrix.artifact }}

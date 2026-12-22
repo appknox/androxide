@@ -13,7 +13,7 @@ import struct
 import sys
 from enum import IntEnum
 
-__all__ = ["TypeMapItem", "HiddenApiClassDataItem", "make", "max_depth", "c_units"]
+__all__ = ["TypeMapItem", "HiddenApiClassDataItem", "make", "max_depth", "c_units", "budget"]
 
 
 class TypeMapItem(IntEnum):
@@ -92,7 +92,10 @@ def make(r) -> BaseException:
     if k == "Attr":
         return AttributeError(f"'{r[1]}' object has no attribute '{r[2]}'")
     if k == "Recursion":
-        return RecursionError("maximum recursion depth exceeded")
+        # Before CPython 3.12 the limit can trip in an instantiation's call
+        # from C, which says so.
+        suffix = " while calling a Python object" if r[1] else ""
+        return RecursionError("maximum recursion depth exceeded" + suffix)
     if k == "NoTerminate":
         # androguard loops forever reading the string (its list of empty
         # reads grows until memory runs out).
@@ -132,9 +135,20 @@ def c_units() -> int:
     ``androguard.misc`` or ``androguard.decompiler`` sets it) this is the
     limit they hit. Measured by nesting instantiations until RecursionError,
     with the recursion limit raised meanwhile so that only the C limit
-    stops it."""
-    old = sys.getrecursionlimit()
+    stops it.
+
+    Before 3.12 there is no C limit: the same two units per nested
+    instantiation come out of the recursion limit itself, so the probe runs
+    under it unchanged (raising it there would recurse until the C stack
+    overflows and the process crashes)."""
     box = [0]
+    if sys.version_info < (3, 12):
+        try:
+            _CProbe(box)
+        except RecursionError:
+            pass
+        return 2 * box[0] + 1
+    old = sys.getrecursionlimit()
     sys.setrecursionlimit(max(old, 1_000_000))
     try:
         _CProbe(box)
@@ -143,3 +157,42 @@ def c_units() -> int:
     finally:
         sys.setrecursionlimit(old)
     return 2 * box[0] + 1
+
+
+def _py_probe(box):
+    box[0] += 1
+    _py_probe(box)
+
+
+def _units_below_caller() -> int:
+    """Units of the one recursion counter (CPython < 3.12) left below the
+    caller's frame: every Python frame spends one, so it is how many nested
+    plain calls fit, this function's own frame included. Measured under
+    the recursion limit as it is."""
+    box = [0]
+    try:
+        _py_probe(box)
+    except RecursionError:
+        pass
+    return box[0] + 1
+
+
+def budget(frame, frames: int = 0, insts: int = 0) -> dict:
+    """The recursion androguard's ``DEX.__init__`` has left, as keyword
+    arguments for the native loaders, when it runs ``frames`` Python frames
+    below ``frame`` (a caller of this function), ``insts`` of them
+    instantiated.
+
+    CPython 3.12+: ``max_depth`` (frames) and ``c_budget`` (C units; an
+    instantiation spends two). Before 3.12: ``shared_budget``, the units of
+    the one counter, which every frame and every instantiation's call from
+    C spend."""
+    if sys.version_info >= (3, 12):
+        return {"max_depth": max_depth(frame) - frames, "c_budget": c_units() - 2 * insts}
+    here = sys._getframe(0)
+    up = 0
+    f = here
+    while f is not None and f is not frame:
+        up += 1
+        f = f.f_back
+    return {"shared_budget": _units_below_caller() + up - frames - insts}

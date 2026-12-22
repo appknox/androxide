@@ -46,15 +46,16 @@ def raise_load_error(rs) -> None:
 
 def load_index(_file: Union[str, bytes], raw: bool = False, tolerant: bool = False, _depth=None):
     """The native index for an APK path (or, with ``raw=True``, its bytes),
-    failing as AnalyzeAPK does unless ``tolerant``. ``_depth``: (frames, C
-    units) androguard would have left in its ``DEX.__init__``; by default,
-    as if our caller were androguard's AnalyzeAPK."""
+    failing as AnalyzeAPK does unless ``tolerant``. ``_depth``: the
+    recursion androguard would have left in its ``DEX.__init__``
+    (``_agerr.budget()``'s keyword arguments); by default, as if our caller
+    were androguard's AnalyzeAPK."""
     if tolerant:
         return _native.Apk.from_bytes(_file) if raw else _native.Apk(_file)
     if _depth is None:
         # androguard's DEX.__init__ would be instantiated by our caller.
-        _depth = (_agerr.max_depth(_sys._getframe(1)) - 1, _agerr.c_units() - 2)
-    kw = dict(header_errors=True, max_depth=_depth[0], c_budget=_depth[1])
+        _depth = _agerr.budget(_sys._getframe(1), frames=1, insts=1)
+    kw = dict(header_errors=True, **_depth)
     rs = _native.Apk.from_bytes(_file, **kw) if raw else _native.Apk(_file, **kw)
     raise_load_error(rs)
     return rs
@@ -71,7 +72,7 @@ def AnalyzeAPK(_file: Union[str, bytes], session=None, raw: bool = False, tolera
     a = APK(_file, raw=raw)
     # androguard's DEX.__init__ runs one frame below AnalyzeAPK, instantiated
     # from it (two C recursion units).
-    depth = (_agerr.max_depth(_sys._getframe(0)) - 1, _agerr.c_units() - 2)
+    depth = _agerr.budget(_sys._getframe(0), frames=1, insts=1)
     rs = load_index(_file, raw=raw, tolerant=tolerant, _depth=depth)
     dx = Analysis(rs, a)
     api = a.get_target_sdk_version()

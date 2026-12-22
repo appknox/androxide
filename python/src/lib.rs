@@ -108,13 +108,13 @@ impl Apk {
     /// and a DEX failing one is left out and listed by `header_errors()`, so
     /// the caller can raise what androguard raises, in its order.
     #[new]
-    #[pyo3(signature = (path, tolerant = false, header_errors = false, max_depth = androxide_core::apk::DEFAULT_MAX_DEPTH, c_budget = androxide_core::apk::DEFAULT_C_BUDGET))]
-    fn new(py: Python<'_>, path: &str, tolerant: bool, header_errors: bool, max_depth: i64, c_budget: i64) -> PyResult<Self> {
+    #[pyo3(signature = (path, tolerant = false, header_errors = false, max_depth = androxide_core::apk::DEFAULT_MAX_DEPTH, c_budget = androxide_core::apk::DEFAULT_C_BUDGET, shared_budget = None))]
+    fn new(py: Python<'_>, path: &str, tolerant: bool, header_errors: bool, max_depth: i64, c_budget: i64, shared_budget: Option<i64>) -> PyResult<Self> {
         let path = path.to_owned();
         let mode = header_mode(tolerant, header_errors);
         let (idx, l) = py
             .detach(move || -> anyhow::Result<(Index, Loaded)> {
-                let mut l = load_mode_depth(&path, mode, (max_depth, c_budget))?;
+                let mut l = load_mode_depth(&path, mode, budget(max_depth, c_budget, shared_budget))?;
                 Ok((Index::build(std::mem::take(&mut l.dexes))?, l))
             })
             .map_err(err)?;
@@ -123,12 +123,12 @@ impl Apk {
 
     /// `Apk(path)` for an APK held in memory (`bytes` or `bytearray`).
     #[staticmethod]
-    #[pyo3(signature = (data, tolerant = false, header_errors = false, max_depth = androxide_core::apk::DEFAULT_MAX_DEPTH, c_budget = androxide_core::apk::DEFAULT_C_BUDGET))]
-    fn from_bytes(py: Python<'_>, data: pyo3::pybacked::PyBackedBytes, tolerant: bool, header_errors: bool, max_depth: i64, c_budget: i64) -> PyResult<Self> {
+    #[pyo3(signature = (data, tolerant = false, header_errors = false, max_depth = androxide_core::apk::DEFAULT_MAX_DEPTH, c_budget = androxide_core::apk::DEFAULT_C_BUDGET, shared_budget = None))]
+    fn from_bytes(py: Python<'_>, data: pyo3::pybacked::PyBackedBytes, tolerant: bool, header_errors: bool, max_depth: i64, c_budget: i64, shared_budget: Option<i64>) -> PyResult<Self> {
         let mode = header_mode(tolerant, header_errors);
         let (idx, l) = py
             .detach(move || -> anyhow::Result<(Index, Loaded)> {
-                let mut l = load_bytes_mode_depth(&data, mode, (max_depth, c_budget))?;
+                let mut l = load_bytes_mode_depth(&data, mode, budget(max_depth, c_budget, shared_budget))?;
                 Ok((Index::build(std::mem::take(&mut l.dexes))?, l))
             })
             .map_err(err)?;
@@ -2054,6 +2054,17 @@ fn _py_lower(s: &str) -> String {
     androxide_core::render::py_lower(s)
 }
 
+/// The recursion androguard has left at its `DEX.__init__`, as the Python
+/// side measured it: `shared_budget` before CPython 3.12, else frames and C
+/// units.
+fn budget(max_depth: i64, c_budget: i64, shared_budget: Option<i64>) -> androxide_core::agload::Budget {
+    use androxide_core::agload::Budget;
+    match shared_budget {
+        Some(units) => Budget::Shared { units },
+        None => Budget::Split { frames: max_depth, c_units: c_budget },
+    }
+}
+
 /// androguard 4.1.3's error for a DEX as a recipe tuple, which
 /// `androxide._agerr.make()` turns into the exception.
 fn ag_err_py<'py>(py: Python<'py>, e: &androxide_core::agload::AgErr) -> PyResult<Bound<'py, PyTuple>> {
@@ -2072,7 +2083,7 @@ fn ag_err_py<'py>(py: Python<'py>, e: &androxide_core::agload::AgErr) -> PyResul
         IndexList => t(vec![s("IndexList")]),
         IndexStr => t(vec![s("IndexStr")]),
         Attr { obj, name } => t(vec![s("Attr"), s(obj), s(name)]),
-        Recursion => t(vec![s("Recursion")]),
+        Recursion { calling } => t(vec![s("Recursion"), pyo3::types::PyBool::new(py, *calling).to_owned().into_any()]),
         NoTerminate => t(vec![s("NoTerminate")]),
         Invalid(x) => t(vec![s("Invalid"), invalid_instruction(py, x).into_value(py).into_bound(py).into_any()]),
     }
@@ -2082,15 +2093,16 @@ fn ag_err_py<'py>(py: Python<'py>, e: &androxide_core::agload::AgErr) -> PyResul
 /// `Analysis.add()`, then in `create_xref()`: three recipes or None (only
 /// the first that raises is given). `max_depth`: Python frames androguard
 /// may go deeper than `DEX.__init__`; `c_budget`: C recursion units left
-/// there. Raises ValueError if androguard loads
-/// the DEX but the native reader can't.
+/// there (CPython 3.12+); `shared_budget`, if given, replaces both: the
+/// units of the one recursion counter left there (before 3.12). Raises
+/// ValueError if androguard loads the DEX but the native reader can't.
 #[pyfunction]
-#[pyo3(signature = (data, max_depth, c_budget = androxide_core::apk::DEFAULT_C_BUDGET))]
-fn _dex_check<'py>(py: Python<'py>, data: pyo3::pybacked::PyBackedBytes, max_depth: i64, c_budget: i64) -> PyResult<(Option<Bound<'py, PyTuple>>, Option<Bound<'py, PyTuple>>, Option<Bound<'py, PyTuple>>)> {
+#[pyo3(signature = (data, max_depth = androxide_core::apk::DEFAULT_MAX_DEPTH, c_budget = androxide_core::apk::DEFAULT_C_BUDGET, shared_budget = None))]
+fn _dex_check<'py>(py: Python<'py>, data: pyo3::pybacked::PyBackedBytes, max_depth: i64, c_budget: i64, shared_budget: Option<i64>) -> PyResult<(Option<Bound<'py, PyTuple>>, Option<Bound<'py, PyTuple>>, Option<Bound<'py, PyTuple>>)> {
     use androxide_core::agload;
     let r = py
         .detach(move || -> anyhow::Result<(Option<agload::AgErr>, Option<agload::AgErr>, Option<agload::AgErr>)> {
-            let st = match agload::load(&data, max_depth, c_budget) {
+            let st = match agload::load(&data, budget(max_depth, c_budget, shared_budget)) {
                 Ok(st) => st,
                 Err(e) => return Ok((Some(e), None, None)),
             };

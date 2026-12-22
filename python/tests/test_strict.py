@@ -26,21 +26,37 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "compat"))
 import androguard_compat as compat  # noqa: E402
 
 
+_PLAIN = "maximum recursion depth exceeded"
+_CALLING = _PLAIN + " while calling a Python object"
+
+
+def _stack_free(outcome):
+    """Before CPython 3.12 a RecursionError's message says where the one
+    recursion counter ran out (a call into C: "... while calling a Python
+    object"; a Python frame: no suffix), which depends on how deep the
+    caller's stack is, so no stored golden can hold it. The goldens (from
+    3.12) have the plain message; test_strict_parity.py checks the exact
+    one live against androguard, at set stack depths."""
+    if sys.version_info < (3, 12) and outcome == ("raise", "RecursionError", repr((_CALLING,)), _CALLING):
+        return ("raise", "RecursionError", repr((_PLAIN,)), _PLAIN)
+    return outcome
+
+
 @pytest.mark.parametrize("name", list(K.CASES))
 def test_analyze_apk(name):
-    assert K.analyze(AnalyzeAPK, K.CASES[name]()) == GOLDEN[name]["analyze"]
+    assert _stack_free(K.analyze(AnalyzeAPK, K.CASES[name]())) == GOLDEN[name]["analyze"]
 
 
 @pytest.mark.parametrize("name", list(K.CASES))
 def test_facade_analyze_apk(name, tmp_path):
     p = tmp_path / "a.apk"
     p.write_bytes(K.CASES[name]())
-    assert K.outcome(lambda: K.summary(*compat.analyze_apk(str(p))[1:])) == GOLDEN[name]["analyze"]
+    assert _stack_free(K.outcome(lambda: K.summary(*compat.analyze_apk(str(p))[1:]))) == GOLDEN[name]["analyze"]
 
 
 @pytest.mark.parametrize("name", list(K.CASES))
 def test_manual_load(name):
-    assert K.manual(APK, DEX, Analysis, K.CASES[name]()) == GOLDEN[name]["manual"]
+    assert _stack_free(K.manual(APK, DEX, Analysis, K.CASES[name]())) == GOLDEN[name]["manual"]
 
 
 def test_tolerant_loads_and_raises_on_use():

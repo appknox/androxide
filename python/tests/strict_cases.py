@@ -200,13 +200,22 @@ def _hidden(flags, n=None):
     return struct.pack("<I", 4 + len(body)) + body
 
 
-def _nested(n, kind="array"):
+# encoded_value leaves for _nested: each takes its own path through
+# androguard's EncodedValue (and ClassManager, for the indexed ones).
+LEAVES = {
+    "null": b"\x1e", "boolean": b"\x1f", "byte": b"\x00\x05", "int": b"\x04\x05",
+    "string": b"\x17\x00", "type": b"\x18\x00", "field": b"\x19\x00", "method": b"\x1a\x00",
+    "unknown": b"\x01",
+}
+
+
+def _nested(n, kind="array", leaf=b"\x1e"):
     """An encoded_array_item (or annotation_item) nesting n arrays (or
-    annotations) in each other, ending in null."""
+    annotations) in each other, ending in `leaf` (null)."""
     if kind == "array":
-        return DB.uleb(1) + (b"\x1c" + DB.uleb(1)) * n + b"\x1e"
+        return DB.uleb(1) + (b"\x1c" + DB.uleb(1)) * n + leaf
     one = DB.uleb(0) + DB.uleb(1) + DB.uleb(0)
-    return b"\x01" + one + (b"\x1d" + one) * n + b"\x1e"
+    return b"\x01" + one + (b"\x1d" + one) * n + leaf
 
 
 def _foo_insns(insns: bytes):

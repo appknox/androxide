@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::{Context, Result, bail};
 use rayon::prelude::*;
 
+use crate::agload::Budget;
 use crate::dex::Dex;
 use crate::py_decimal::DECIMAL;
 use crate::zipapk::{ApkZip, MemSource, ReadError};
@@ -115,6 +116,9 @@ pub const DEFAULT_MAX_DEPTH: i64 = 970;
 /// C recursion units left at androguard's `DEX.__init__` when the caller
 /// doesn't say (CPython 3.12's limit, measured at shallow depth).
 pub const DEFAULT_C_BUDGET: i64 = 6650;
+
+/// The recursion budget when the caller doesn't say (CPython 3.12+ rules).
+pub const DEFAULT_BUDGET: Budget = Budget::Split { frames: DEFAULT_MAX_DEPTH, c_units: DEFAULT_C_BUDGET };
 
 
 /// What to do with a DEX that androguard's `DEX()` header checks reject.
@@ -221,29 +225,28 @@ pub fn load_bytes_tolerant(apk: &[u8], tolerant: bool) -> Result<Loaded> {
 
 /// Every DEX of the APK at `apk`, header errors handled as `mode` says.
 pub fn load_mode(apk: &str, mode: HeaderMode) -> Result<Loaded> {
-    load_all(&ApkZip::open_path(apk)?, mode, (DEFAULT_MAX_DEPTH, DEFAULT_C_BUDGET))
+    load_all(&ApkZip::open_path(apk)?, mode, DEFAULT_BUDGET)
 }
 
-/// `load_mode()`; under `HeaderMode::Record`, `max_depth` is how many
-/// Python frames androguard's `DEX()` may go deeper than its own frame and
-/// how many C recursion units are left there (`agload::load`).
-pub fn load_mode_depth(apk: &str, mode: HeaderMode, max_depth: (i64, i64)) -> Result<Loaded> {
-    load_all(&ApkZip::open_path(apk)?, mode, max_depth)
+/// `load_mode()`; under `HeaderMode::Record`, `recursion` is the recursion
+/// androguard has left at the frame of its `DEX.__init__` (`agload::load`).
+pub fn load_mode_depth(apk: &str, mode: HeaderMode, recursion: Budget) -> Result<Loaded> {
+    load_all(&ApkZip::open_path(apk)?, mode, recursion)
 }
 
 /// `load_mode_depth()` for an APK held in memory (not copied).
-pub fn load_bytes_mode_depth(apk: &[u8], mode: HeaderMode, max_depth: (i64, i64)) -> Result<Loaded> {
-    load_all(&ApkZip::open(Box::new(MemSource(apk)))?, mode, max_depth)
+pub fn load_bytes_mode_depth(apk: &[u8], mode: HeaderMode, recursion: Budget) -> Result<Loaded> {
+    load_all(&ApkZip::open(Box::new(MemSource(apk)))?, mode, recursion)
 }
 
 /// `load_mode()` for an APK held in memory (not copied).
 pub fn load_bytes_mode(apk: &[u8], mode: HeaderMode) -> Result<Loaded> {
-    load_all(&ApkZip::open(Box::new(MemSource(apk)))?, mode, (DEFAULT_MAX_DEPTH, DEFAULT_C_BUDGET))
+    load_all(&ApkZip::open(Box::new(MemSource(apk)))?, mode, DEFAULT_BUDGET)
 }
 
-fn load_all(zip: &ApkZip<'_>, mode: HeaderMode, max_depth: (i64, i64)) -> Result<Loaded> {
+fn load_all(zip: &ApkZip<'_>, mode: HeaderMode, recursion: Budget) -> Result<Loaded> {
     let names = dex_names(zip);
-    let (dexes, skipped, positions, load_error) = load_zip_inner(zip, &names, mode, max_depth)?;
+    let (dexes, skipped, positions, load_error) = load_zip_inner(zip, &names, mode, recursion)?;
     Ok(Loaded { names, dexes, skipped, positions, load_error })
 }
 
@@ -273,12 +276,12 @@ pub fn load_zip_mode(
     entries: &[String],
     mode: HeaderMode,
 ) -> Result<(Vec<Dex>, Vec<SkippedDex>, Vec<usize>)> {
-    load_zip_inner(zip, entries, mode, (DEFAULT_MAX_DEPTH, DEFAULT_C_BUDGET)).map(|(d, s, p, _)| (d, s, p))
+    load_zip_inner(zip, entries, mode, DEFAULT_BUDGET).map(|(d, s, p, _)| (d, s, p))
 }
 
 type Inner = (Vec<Dex>, Vec<SkippedDex>, Vec<usize>, Option<crate::agload::AgErr>);
 
-fn load_zip_inner(zip: &ApkZip<'_>, entries: &[String], mode: HeaderMode, max_depth: (i64, i64)) -> Result<Inner> {
+fn load_zip_inner(zip: &ApkZip<'_>, entries: &[String], mode: HeaderMode, recursion: Budget) -> Result<Inner> {
     crate::pool::install(|| {
         use crate::agload::{self, AgErr};
         let used = AtomicU64::new(0);
@@ -301,7 +304,7 @@ fn load_zip_inner(zip: &ApkZip<'_>, entries: &[String], mode: HeaderMode, max_de
                 if mode == HeaderMode::Record {
                     // Every check androguard's DEX() makes, then Analysis.add()'s
                     // and create_xref()'s.
-                    let st = match agload::load(&buf, max_depth.0, max_depth.1) {
+                    let st = match agload::load(&buf, recursion) {
                         Ok(st) => st,
                         Err(e) => {
                             let (message, not_implemented) = match &e {
