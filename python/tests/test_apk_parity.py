@@ -187,9 +187,22 @@ def test_every_xml(pair):
         except Exception:
             continue
         n += 1
-        if printer_outcome(AgPrinter, raw) != printer_outcome(RsPrinter, raw):
+        ag_out, rs_out = printer_outcome(AgPrinter, raw), printer_outcome(RsPrinter, raw)
+        if ag_out != rs_out and not repaired_namespace(raw, rs_out):
             bad.append(name)
     assert not bad, f"{path}: {len(bad)} of {n} XML files differ, e.g. {bad[:5]}"
+
+
+def repaired_namespace(raw, rs_out):
+    """The one deliberate difference: androguard raises on a namespace URI
+    lxml rejects, androxide prints the document with it percent-encoded
+    (test_tampered_ns_parity.py checks the output itself)."""
+    try:
+        AgPrinter(raw)
+    except ValueError as e:
+        if "Invalid namespace URI" in str(e):
+            return rs_out[:3] == ("ok", True, True) and rs_out[3][0] == "ok"
+    return False
 
 
 def test_resources_strings(pair):

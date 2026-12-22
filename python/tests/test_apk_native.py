@@ -5,8 +5,10 @@ tolerance. They need lxml but not androguard: inputs are built here
 which androguard 4.1.3 produced once from these same inputs.
 """
 
+import lzma
 import random
 import struct
+import zlib
 
 import pytest
 
@@ -193,6 +195,42 @@ def test_files(apk, dex):
         apk.get_file("nope")
     with pytest.raises(KeyError):
         apk.zip.read("nope")
+
+
+def packed_path(store, data):
+    offset = store.index(data)
+    return "L|%X|%X|%X" % (offset, len(data), zlib.crc32(data) & 0xFFFF)
+
+
+def test_resource_file(apk, dex):
+    """get_resource_file() (androxide addition): APK files as get_file(), and
+    layouts from the packed layout store."""
+    layout, manifest = b.layout(), b.manifest()
+    store = b"\0" * 16 + layout + b"\0" * 8 + manifest
+    packed = APK(b.synthetic_apk(dex, extra=[("assets/layouts.bin.xz", lzma.compress(store), 0)]), raw=True)
+    assert packed.get_resource_file("res/layout/main.xml") == packed.get_file("res/layout/main.xml")
+    assert packed.get_resource_file(packed_path(store, layout)) == layout
+    assert packed.get_resource_file("L" + packed_path(store, manifest)[1:].lower()) == manifest  # lowercase hex
+    assert AXMLPrinter(packed.get_resource_file(packed_path(store, layout))).get_xml() == AXMLPrinter(layout).get_xml()
+
+    offset, size, crc = packed_path(store, layout).split("|")[1:]
+    for path in (
+        "L|%s|%s|%X" % (offset, size, (int(crc, 16) + 1) & 0xFFFF),  # crc mismatch
+        "L|%X|%s|%s" % (len(store) - 4, size, crc),  # past the end
+        "L|%s|%s" % (offset, size),  # not a packed path
+        "nope",
+    ):
+        with pytest.raises(FileNotPresent):
+            packed.get_resource_file(path)
+    tail = random.Random(0).randbytes(8192)  # incompressible: cutting the stream cuts it
+    cut = lzma.compress(layout + tail)
+    cut = APK(b.synthetic_apk(dex, extra=[("assets/layouts.bin.xz", cut[: len(cut) // 2], 0)]), raw=True)
+    assert cut.get_resource_file(packed_path(layout + tail, layout)) == layout
+    with pytest.raises(FileNotPresent):
+        cut.get_resource_file(packed_path(layout + tail, tail))
+    for no_store in (apk, APK(b.synthetic_apk(dex, extra=[("assets/layouts.bin.xz", b"not xz", 0)]), raw=True)):
+        with pytest.raises(FileNotPresent):
+            no_store.get_resource_file(packed_path(store, layout))
 
 
 def test_signing(apk):

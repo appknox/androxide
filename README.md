@@ -151,7 +151,10 @@ dx.create_xref()
 
 `AXMLPrinter(raw).get_xml()` / `get_xml_obj()` and
 `APK.get_android_resources()` (an `ARSCParser` backed by
-`androxide.Resources`) behave as androguard's;
+`androxide.Resources`) behave as androguard's (`AXMLPrinter` also parses a
+document whose namespace URI androguard's lxml rejects, and
+`APK.get_resource_file(path)` reads layouts packed in
+`assets/layouts.bin.xz`; see [`docs/apk-api-map.md`](docs/apk-api-map.md));
 `get_resolved_res_configs(rid)` returns androguard's own
 `ARSCResTableConfig` objects (androguard 4.1.3's class, built from the same
 bytes: attributes, `repr()`, `==`, `hash()` and methods all equal).
