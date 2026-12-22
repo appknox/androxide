@@ -81,10 +81,11 @@ needs something not covered here.
 | `is_signed()`, `is_signed_v1/v2/v3()`, `get_certificates_v1/v2/v3()` | see "Differences" |
 | `get_files()` | central directory order, new list per call |
 | `get_file(name)` | `FileNotPresent` when missing |
+| `get_resource_file(path)` (not in androguard) | a file path from the resource table: `get_file(path)`, or a packed layout (see "Additions") |
 | `a.zip.read(name)` | the same bytes as `get_file()` |
 | `get_all_dex()` | the files and order `AnalyzeAPK` loads |
 | `get_android_resources()` | `androxide.Resources` behind androguard's `ARSCParser` methods ([`resources-api-map.md`](resources-api-map.md)) |
-| `AXMLPrinter(raw).get_xml()` / `get_xml_obj()` | byte-identical |
+| `AXMLPrinter(raw).get_xml()` / `get_xml_obj()` | byte-identical, except where androguard raises on a namespace URI (see "Differences") |
 | `set_log(level)` | no-op |
 | `load_permission_mappings(sdk)` | vendored data |
 
@@ -126,11 +127,34 @@ All checked by `python/tests/test_apk_parity.py` on real APKs
   strings handed out; a chunk that would make androguard loop forever (a
   scanned header whose end points back before it); a zip entry inflating
   past 256 MiB; more than 2^20 zip entries; a signer block over 16 MiB.
+- `AXMLPrinter` on a namespace URI lxml rejects, e.g. zero-width characters
+  planted in `http://schemas.android.com/too\u200c\u200bls` against analysis
+  tools (Android doesn't validate it): androguard raises `ValueError`
+  ("Invalid namespace URI"). androxide percent-encodes that URI the same way
+  in tags, nsmap and attribute names, so the document parses, and
+  `is_packed()` is True. A URI lxml accepts is never changed. The output is
+  androguard's for the same document with the encoded URI written in
+  (`python/tests/test_tampered_ns_parity.py`); the parity run allows only
+  this difference.
 - `APK()` doesn't load androguard's AOSP permission lists (nothing here uses
   them) but does `int()` the SDK versions as that load does, so a
   non-numeric one still raises `ValueError`.
 - Anything else on `APK` raises `NotImplementedError` (counted in
   `androxide.apk.APK_GAPS`).
+
+## Additions
+
+- `APK.get_resource_file(path)`: the bytes of a file path the resource
+  table gives (`ARSCParser.get_resolved_res_configs()` & co.). Some apps
+  (Facebook's) ship their layouts in one xz-compressed blob,
+  `assets/layouts.bin.xz`, and the resource table points at
+  `L|<offset>|<size>|<crc>` (hex; crc is `crc32 & 0xFFFF` of the slice)
+  instead of a file, so `get_file()` raises `FileNotPresent` there.
+  `get_resource_file()` returns `get_file(path)`, or that slice of the
+  inflated blob checked against its crc, or raises `FileNotPresent`. The
+  blob is inflated once per `APK`, at most 64 MiB
+  (`PACKED_LAYOUT_STORE_MAX_BYTES`); a blob cut short or over the cap serves
+  the layouts it holds in full and raises `FileNotPresent` for the rest.
 
 ## Size caps and well-formed APKs
 

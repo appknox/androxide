@@ -21,6 +21,7 @@ from __future__ import annotations
 import re
 from struct import pack, unpack
 from typing import Union
+from urllib.parse import quote
 
 from lxml import etree
 
@@ -188,8 +189,24 @@ class AXMLParser:
         return self._p.getAttributeValue(index)
 
 
+# Characters RFC 3986 allows in a URI, kept as they are when a namespace URI
+# lxml rejects is percent-encoded.
+_URI_SAFE = "-._~:/?#[]@!$&'()*+,;="
+
+
 class AXMLPrinter:
-    """androguard 4.1.3's ``AXMLPrinter`` (logging removed)."""
+    """androguard 4.1.3's ``AXMLPrinter`` (logging removed).
+
+    One deliberate difference: a namespace URI lxml rejects (e.g. zero-width
+    characters planted in ``http://schemas.android.com/apk/res/android`` to
+    break analysis tools; Android itself doesn't validate it) makes
+    androguard raise ``ValueError`` (lxml checks the URIs an element
+    declares). Here it is percent-encoded, the same way in the tag, the nsmap
+    and the attribute names, so the document still parses, and
+    ``is_packed()`` is True as for androguard's other repairs. A URI lxml
+    accepts is never changed: output is androguard's wherever androguard gives
+    one.
+    """
 
     __charrange = None
     __replacement = None
@@ -198,6 +215,8 @@ class AXMLPrinter:
         self.axml = AXMLParser(raw_buff)
 
         self.root = None
+        # Namespace URI lxml rejects -> its percent-encoded form.
+        self._uri_fixes = {}
         self.packerwarning = False
         cur = []
 
@@ -217,13 +236,24 @@ class AXMLPrinter:
                         cur[-1].append(etree.Comment(comment))
 
                 try:
-                    elem = etree.Element(tag, nsmap=self.axml.nsmap)
+                    try:
+                        elem = etree.Element(tag, nsmap=self.axml.nsmap)
+                    except ValueError as e:
+                        if 'Invalid namespace prefix' in str(e):
+                            corrected_nsmap = self.clean_and_replace_nsmap(self.axml.nsmap, str(e).split("'")[1])
+                            elem = etree.Element(tag, nsmap=corrected_nsmap)
+                        else:
+                            raise
                 except ValueError as e:
-                    if 'Invalid namespace prefix' in str(e):
-                        corrected_nsmap = self.clean_and_replace_nsmap(self.axml.nsmap, str(e).split("'")[1])
-                        elem = etree.Element(tag, nsmap=corrected_nsmap)
-                    else:
+                    # androxide: repair a namespace URI lxml rejects (see the
+                    # class docstring). Off the normal path: documents lxml
+                    # accepts never get here.
+                    if not self._fix_uris(e, self.axml.namespace, *self.axml.nsmap.values()):
                         raise
+                    uri = self._print_namespace(self.axml.namespace)
+                    uri, name = self._fix_name(uri, self.axml.name)
+                    tag = "{}{}".format(uri, name)
+                    elem = self._new_element(tag)
 
                 for i in range(self.axml.getAttributeCount()):
                     uri = self._print_namespace(self.axml.getAttributeNamespace(i))
@@ -260,6 +290,35 @@ class AXMLPrinter:
                 cur[-1].text = self.axml.text
             if _type == END_DOCUMENT:
                 break
+
+    def _new_element(self, tag):
+        nsmap = {prefix: self._uri_fixes.get(uri, uri) for prefix, uri in self.axml.nsmap.items()}
+        try:
+            return etree.Element(tag, nsmap=nsmap)
+        except ValueError as e:
+            if 'Invalid namespace prefix' in str(e):
+                corrected_nsmap = self.clean_and_replace_nsmap(nsmap, str(e).split("'")[1])
+                return etree.Element(tag, nsmap=corrected_nsmap)
+            raise
+
+    def _fix_uris(self, error, *uris) -> bool:
+        """After lxml's ``Invalid namespace URI``: maps each of ``uris`` lxml
+        rejects to a percent-encoded form it accepts. False when none of them
+        is mapped (the error is something else)."""
+        if 'Invalid namespace URI' not in str(error):
+            return False
+        for uri in uris:
+            if not uri or uri in self._uri_fixes or _uri_ok(uri):
+                continue
+            for safe in (_URI_SAFE + "%", _URI_SAFE):
+                fixed = quote(uri, safe=safe)
+                if _uri_ok(fixed):
+                    self._uri_fixes[uri] = fixed
+                    self.packerwarning = True
+                    # Tags and attribute names use the encoded URI from now on.
+                    self._print_namespace = self._print_fixed_namespace
+                    break
+        return any(uri in self._uri_fixes for uri in uris)
 
     def clean_and_replace_nsmap(self, nsmap, invalid_prefix):
         correct_prefix = 'android'
@@ -329,6 +388,20 @@ class AXMLPrinter:
         if uri != "":
             uri = "{{{}}}".format(uri)
         return uri
+
+    def _print_fixed_namespace(self, uri):
+        if uri != "":
+            uri = "{{{}}}".format(self._uri_fixes.get(uri, uri))
+        return uri
+
+
+def _uri_ok(uri: str) -> bool:
+    """Whether lxml accepts ``uri`` as a namespace URI."""
+    try:
+        etree.Element("{%s}x" % uri)
+    except ValueError:
+        return False
+    return True
 
 
 def __getattr__(name):

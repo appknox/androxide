@@ -44,8 +44,10 @@ import struct
 
 import hashlib
 import io
+import lzma
 import os
 import re
+import zlib
 from collections import Counter
 from typing import Iterator, Union
 
@@ -56,6 +58,15 @@ __all__ = ["APK", "Error", "FileNotPresent", "BrokenAPKError", "ARSCParser", "AP
 
 NS_ANDROID_URI = 'http://schemas.android.com/apk/res/android'
 NS_ANDROID = '{{{}}}'.format(NS_ANDROID_URI)
+
+# get_resource_file(): some apps (Facebook's) ship their layouts in one
+# xz-compressed blob and point the resource table at "L|<offset>|<size>|<crc>"
+# (hex; crc = crc32 & 0xFFFF) instead of at a file in the APK.
+_PACKED_LAYOUT = re.compile(r"L\|([0-9A-Fa-f]+)\|([0-9A-Fa-f]+)\|([0-9A-Fa-f]+)")
+PACKED_LAYOUT_STORE = "assets/layouts.bin.xz"
+# The blob comes from the scanned app: cap what is inflated (a real one is a
+# few MiB).
+PACKED_LAYOUT_STORE_MAX_BYTES = 64 * 1024 * 1024
 
 #: attribute -> number of NotImplementedError raised for it.
 APK_GAPS: Counter = Counter()
@@ -260,6 +271,7 @@ class APK:
         self._v2_signing_data = None
         self._v3_signing_data = None
         self._androguard_apk = None
+        self._packed_layout_store = None
 
         if raw is True:
             self._file = _native.ApkFile.from_bytes(filename)
@@ -417,6 +429,41 @@ class APK:
             return self.zip.read(filename)
         except KeyError:
             raise FileNotPresent(filename)
+
+    def get_resource_file(self, path: str) -> bytes:
+        """androxide addition: the bytes of a file path from the resource
+        table (``ARSCParser.get_resolved_res_configs()`` & co.).
+
+        ``get_file(path)``, or for a packed layout (``L|<offset>|<size>|<crc>``,
+        see ``PACKED_LAYOUT_STORE``) its slice of the inflated store, checked
+        against its crc. Raises ``FileNotPresent`` like ``get_file()`` when
+        neither has it. The store is inflated once per APK, at most
+        ``PACKED_LAYOUT_STORE_MAX_BYTES``; a store cut short or over the cap
+        serves the layouts it holds in full.
+        """
+        try:
+            return self.get_file(path)
+        except FileNotPresent:
+            packed = _PACKED_LAYOUT.fullmatch(path)
+            if not packed:
+                raise
+        offset, size, crc = (int(field, 16) for field in packed.groups())
+        data = self._packed_layouts()[offset : offset + size]
+        if len(data) != size or zlib.crc32(data) & 0xFFFF != crc:
+            raise FileNotPresent(path)
+        return data
+
+    def _packed_layouts(self) -> bytes:
+        if self._packed_layout_store is None:
+            store = b""
+            try:
+                store = lzma.LZMADecompressor().decompress(
+                    self.get_file(PACKED_LAYOUT_STORE), max_length=PACKED_LAYOUT_STORE_MAX_BYTES
+                )
+            except (FileNotPresent, lzma.LZMAError, EOFError):
+                pass
+            self._packed_layout_store = store
+        return self._packed_layout_store
 
     def get_dex(self) -> bytes:
         try:
