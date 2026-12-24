@@ -10,6 +10,7 @@ pub mod classes;
 pub mod dex;
 pub mod dexview;
 pub mod exercise;
+pub mod graph;
 pub mod index;
 pub mod insn;
 pub mod irregular;

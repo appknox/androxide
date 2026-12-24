@@ -19,6 +19,7 @@ use androxide_core::model::{self, MethodEntry, Model};
 use androxide_core::render::{AgResolver, INVALID_INSTRUCTION_TEMPLATE};
 
 mod apkinfo;
+mod graph;
 mod handles;
 mod resources;
 
@@ -2155,5 +2156,6 @@ fn androxide(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(resources::_decode_pool_string, m)?)?;
     m.add_function(wrap_pyfunction!(resources::_format_value, m)?)?;
     apkinfo::register(m)?;
+    graph::register(m)?;
     Ok(())
 }
