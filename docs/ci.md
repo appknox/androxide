@@ -38,6 +38,7 @@ Notes:
   | `test_dexobj` | the per-DEX and analysis objects (`ClassDefItem`, `EncodedMethod`, `EncodedField`, `find_methods`, xrefs, `repr()`s), and a per-method instruction walk, on `dexobj_cases.py` | `scripts/gen_dexobj_goldens.py` |
   | `test_arsc_configs` | `ARSCParser.get_resolved_res_configs()`'s `ARSCResTableConfig` objects (type, `vars()`, `repr()`, `hash()`, methods) on `arsc_config_cases.py`'s tables | `scripts/gen_arsc_config_goldens.py` |
   | `test_handles` | per-query handles: every route to a method, field, class, code item or instruction gives equal, hash-equal objects; nothing kept on the Python side; on `fixture_apk.py`'s APK | (self-contained) |
+  | `test_graph` | `ReverseGraph` on hand-made and seeded random graphs, and its argument errors | (self-contained) |
   | `test_layout` | androguard 4.1.3's module paths under `androxide`, the same modules as the short paths; `core.androconf` against androguard's when installed | (self-contained) |
 
   With androguard installed, the `*_parity` modules also check those cases
