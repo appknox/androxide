@@ -68,6 +68,14 @@ class _Index:
         return self._m[(cls, name, ret, tuple(params))]
 
 
+def mutf8(text: str) -> bytes:
+    """`text` as a DEX file holds it (Modified UTF-8): a character above
+    U+FFFF as its two surrogates, and NUL as two bytes."""
+    units = text.encode("utf-16-be", "surrogatepass")
+    chars = (chr(int.from_bytes(units[i:i + 2], "big")) for i in range(0, len(units), 2))
+    return b"".join(b"\xc0\x80" if c == "\0" else c.encode("utf-8", "surrogatepass") for c in chars)
+
+
 # ── instruction encoders ─────────────────────────────────────────────────────
 
 
@@ -229,8 +237,9 @@ def dex(classes) -> bytes:
         col.s(shorty(ret, params))
     for t in col.types:
         col.s(t)
-    strings = sorted(s.encode() for s in col.strings)
-    s_idx = {v.decode(): i for i, v in enumerate(strings)}
+    encoded = sorted((mutf8(s), s) for s in col.strings)
+    strings = [raw for raw, _ in encoded]
+    s_idx = {s: i for i, (_, s) in enumerate(encoded)}
     types = sorted(col.types, key=lambda t: s_idx[t])
     t_idx = {v: i for i, v in enumerate(types)}
     protos = sorted(protos_set, key=lambda p: (t_idx[p[0]], [t_idx[x] for x in p[1]]))

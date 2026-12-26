@@ -15,7 +15,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::dex::Dex;
 use crate::irregular::{self, Irr, NONE};
-use crate::render::{AgResolver, py_lower};
+use crate::render::{AgResolver, name_bytes, py_lower, wtf8};
 use crate::insn::{Decoder, Ref};
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -104,12 +104,22 @@ pub fn sig_hash(bytes: &[u8]) -> u64 {
     h.finish()
 }
 
+/// `sig_hash` of a name as the DEX file holds it.
+pub fn name_hash(raw: &[u8]) -> u64 {
+    sig_hash(&name_bytes(raw))
+}
+
+/// `sig_hash` of a name or signature as this crate renders it.
+pub fn text_hash(text: &str) -> u64 {
+    sig_hash(&wtf8(text))
+}
+
 /// Whether the text androguard gives string `sidx` contains the needle.
 fn string_text_contains(dex: &Dex, sidx: u32, finder: &memchr::memmem::Finder<'_>) -> bool {
     match dex.string(sidx) {
         // ASCII without NUL decodes to itself.
         Ok(raw) if raw.iter().all(|&c| c != 0 && c < 0x80) => finder.find(raw).is_some(),
-        _ => finder.find(&crate::render::wtf8(&AgResolver { dex }.string(sidx))).is_some(),
+        _ => finder.find(&wtf8(&AgResolver { dex }.string(sidx))).is_some(),
     }
 }
 
@@ -130,7 +140,7 @@ fn class_list(dex: &Dex) -> Vec<(u64, u32)> {
     (0..dex.class_count())
         .filter_map(|i| {
             let cd = dex.class_def(i).ok()?;
-            Some((sig_hash(dex.type_desc(cd.class_idx).ok()?), i as u32))
+            Some((name_hash(dex.type_desc(cd.class_idx).ok()?), i as u32))
         })
         .collect()
 }
@@ -455,7 +465,7 @@ impl Index {
     }
 
     pub fn gid_of(&self, sig: &str) -> Option<u32> {
-        self.sig_to_gid.get(&sig_hash(sig.as_bytes())).copied()
+        self.sig_to_gid.get(&text_hash(sig)).copied()
     }
 
     /// (dex, method_idx, code_off) of a method defined in the APK with code.
@@ -467,7 +477,7 @@ impl Index {
 
     /// (dex, class_def index) of a class defined in the APK, by descriptor.
     pub fn class_def_of(&self, desc: &str) -> Option<(&Dex, usize)> {
-        let &(d, ci) = self.class_defs.get(&sig_hash(desc.as_bytes()))?;
+        let &(d, ci) = self.class_defs.get(&text_hash(desc))?;
         Some((&self.dexes[d as usize], ci as usize))
     }
 
@@ -478,8 +488,8 @@ impl Index {
         (&self.dexes[d as usize], midx)
     }
 
-    /// (dex number, dex, class_def index) of a defined class, by `sig_hash`
-    /// of its raw descriptor.
+    /// (dex number, dex, class_def index) of a defined class, by `name_hash`
+    /// of its descriptor.
     pub fn class_def_by_hash(&self, h: u64) -> Option<(u16, &Dex, usize)> {
         let &(d, ci) = self.class_defs.get(&h)?;
         Some((d, &self.dexes[d as usize], ci as usize))
@@ -516,10 +526,8 @@ impl Index {
     pub fn resolve_sig(&self, sig: &str) -> Option<Resolved> {
         if self.irr.active() {
             for (at, _) in sig.match_indices("->") {
-                let Some(name) = self.irr.name_of_hash(sig_hash(&sig.as_bytes()[..at])) else { continue };
-                let mut h = std::hash::DefaultHasher::new();
-                h.write(&sig.as_bytes()[at..]);
-                if let Some((j, e)) = self.irr.lookup(name, h.finish().max(1)) {
+                let Some(name) = self.irr.name_of_hash(text_hash(&sig[..at])) else { continue };
+                if let Some((j, e)) = self.irr.lookup(name, text_hash(&sig[at..]).max(1)) {
                     return Some(Resolved::Key(irregular::key(j, e)));
                 }
             }

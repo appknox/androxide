@@ -126,6 +126,49 @@ pub fn wtf8(s: &str) -> std::borrow::Cow<'_, [u8]> {
     std::borrow::Cow::Owned(out)
 }
 
+/// The inverse of `wtf8`: Python's `str.encode("utf-8", "surrogatepass")`
+/// bytes as a `String`, with lone surrogates carried (see above).
+pub fn from_wtf8(mut b: &[u8]) -> String {
+    let mut out = String::with_capacity(b.len());
+    loop {
+        let bad = match std::str::from_utf8(b) {
+            Ok(s) => {
+                out.push_str(s);
+                return out;
+            }
+            Err(e) => e.valid_up_to(),
+        };
+        out.push_str(&String::from_utf8_lossy(&b[..bad]));
+        // Only a surrogate's 3-byte form (ED A0..BF xx) isn't UTF-8 there.
+        b = match &b[bad..] {
+            &[0xED, b2 @ 0xA0..=0xBF, b3 @ 0x80..=0xBF, ref rest @ ..] => {
+                let sur = 0xD000 | (b2 as u32 & 0x3F) << 6 | (b3 as u32 & 0x3F);
+                out.extend(char::from_u32(SURROGATE_BASE + sur - 0xD800));
+                rest
+            }
+            rest => {
+                out.push('\u{FFFD}');
+                &rest[1..]
+            }
+        };
+    }
+}
+
+/// What a DEX name is identified by: its decoded text, as `wtf8` bytes, as
+/// androguard keys everything by the decoded `str`. These are `raw` itself
+/// for most names, but a character above U+FFFF is written as its two
+/// surrogates there, 3 bytes each, and as one 4-byte form in UTF-8. A name
+/// that doesn't decode stays as it is.
+pub fn name_bytes(raw: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if raw.is_ascii() {
+        return std::borrow::Cow::Borrowed(raw);
+    }
+    match mutf8_decode(raw) {
+        Some(text) => std::borrow::Cow::Owned(wtf8(&text).into_owned()),
+        None => std::borrow::Cow::Borrowed(raw),
+    }
+}
+
 /// const-string/jumbo's index `idx` as androguard 4.1.3 resolves it in a
 /// table of `n` strings: a signed int used as a Python list index, so a
 /// negative one counts from the end; out of range either way stays out of
@@ -385,5 +428,28 @@ fn final_sigma(chars: &[char], i: usize) -> bool {
     match chars[i + 1..].iter().find(|&&c| !in_ranges(&IGNORABLE, c)) {
         Some(&after) => !in_ranges(&CASED, after),
         None => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_identified_by_their_text() {
+        let pair = b"L\xed\xa0\xb5\xed\xb0\x80;"; // U+1D400 as a DEX file writes it
+        assert_eq!(&*name_bytes(pair), "L\u{1D400};".as_bytes());
+        assert_eq!(&*name_bytes("La/é漢한;".as_bytes()), "La/é漢한;".as_bytes());
+        assert_eq!(&*name_bytes(b"L\xed\xa0\xb5;"), b"L\xed\xa0\xb5;"); // half of it
+        assert_eq!(&*name_bytes(b"L\xc3"), b"L\xc3"); // cut short: doesn't decode
+    }
+
+    #[test]
+    fn from_wtf8_undoes_wtf8() {
+        for raw in [&b"L\xed\xa0\xb5\xed\xb0\x80\xed\x95\x9c;"[..], b"\xed\xa0\xb5", b"a\xed\xbf\xbf\xed\xa0\x80z", b"", b"abc"] {
+            let text = mutf8_decode(raw).unwrap();
+            assert_eq!(from_wtf8(&wtf8(&text)), text);
+        }
+        assert_eq!(from_wtf8(b"a\xffb\xed\xa0"), "a\u{FFFD}b\u{FFFD}\u{FFFD}");
     }
 }

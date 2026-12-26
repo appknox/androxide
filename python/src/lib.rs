@@ -48,6 +48,22 @@ fn py_str<'py>(py: Python<'py>, s: &str) -> PyResult<Bound<'py, PyAny>> {
     PyBytes::new(py, &wtf8).call_method1("decode", ("utf-8", "surrogatepass"))
 }
 
+/// A name or signature from Python, lone surrogates carried as core does:
+/// the inverse of `py_str`, so that any name given out can be asked for.
+struct Name(String);
+
+impl<'py> FromPyObject<'_, 'py> for Name {
+    type Error = PyErr;
+
+    fn extract(ob: Borrowed<'_, 'py, PyAny>) -> PyResult<Self> {
+        let s = ob.cast::<PyString>()?;
+        match s.to_cow() {
+            Ok(text) => Ok(Name(text.into_owned())),
+            Err(_) => Ok(Name(androxide_core::render::from_wtf8(&handles::pystr_bytes(&s)?))),
+        }
+    }
+}
+
 fn err(e: anyhow::Error) -> PyErr {
     PyValueError::new_err(format!("{e:#}"))
 }
@@ -698,14 +714,14 @@ impl Apk {
         &self,
         py: Python<'_>,
         d: usize,
-        names: Vec<String>,
-        rules: Vec<(Option<Vec<u16>>, bool, String)>,
+        names: Vec<Name>,
+        rules: Vec<(Option<Vec<u16>>, bool, Name)>,
         include_unreadable: bool,
     ) -> PyResult<Vec<(u32, u32)>> {
         let dex = self.dex_at(d)?;
-        let names: rustc_hash::FxHashSet<String> = names.into_iter().collect();
+        let names: rustc_hash::FxHashSet<String> = names.into_iter().map(|n| n.0).collect();
         let rules: Vec<dexview::OutputRule> =
-            rules.into_iter().map(|(ops, suffix, text)| dexview::OutputRule { ops, suffix, text }).collect();
+            rules.into_iter().map(|(ops, suffix, text)| dexview::OutputRule { ops, suffix, text: text.0 }).collect();
         py.detach(|| dexview::methods_referencing(dex, &names, &rules, include_unreadable)).map_err(err)
     }
 
@@ -714,10 +730,10 @@ impl Apk {
     /// included) has a name starting with `prefix`: the only classes whose
     /// methods a `re.match(methodname, name)` with that literal prefix can
     /// match. The name table is built once, natively, on first use.
-    fn _classes_with_method_prefix<'py>(&self, py: Python<'py>, prefix: &str) -> PyResult<Vec<u32>> {
+    fn _classes_with_method_prefix<'py>(&self, py: Python<'py>, prefix: Name) -> PyResult<Vec<u32>> {
         Ok(py.detach(|| {
             let t = self.method_names.get_or_init(|| MethodNames::build(&self.idx, self.model()));
-            t.classes_with_prefix(prefix)
+            t.classes_with_prefix(&prefix.0)
         }))
     }
 
@@ -805,7 +821,7 @@ impl Apk {
             }
             Some(Resolved::Node(_)) | None => {
                 let Ok(sig) = key.cast::<PyString>() else { return Ok(None) };
-                let sig = sig.to_cow()?;
+                let sig = sig.extract::<Name>()?.0;
                 let raw = cls.call_method1("encode", ("utf-8", "surrogatepass"))?;
                 let Some((d, dex, ci)) = self.idx.class_def_by_hash(sig_hash(raw.cast::<PyBytes>()?.as_bytes())) else {
                     return Ok(None);
@@ -819,7 +835,7 @@ impl Apk {
                     .direct_methods
                     .iter()
                     .chain(&data.virtual_methods)
-                    .position(|m| dex.method_sig(m.idx).is_ok_and(|s| s == *sig));
+                    .position(|m| dex.method_sig(m.idx).is_ok_and(|s| s == sig));
                 Ok(pos.map(|p| (d as usize, ci, cd.class_data_off, p)))
             }
         }
@@ -890,13 +906,13 @@ impl Apk {
 
     /// Methods calling `sig` ("Lcls;->name(Params)Ret"), as
     /// [(caller_sig, byte_offset)] — androguard's MethodAnalysis.get_xref_from().
-    fn callers<'py>(&self, py: Python<'py>, sig: &str) -> PyResult<Bound<'py, PyList>> {
-        self.neighbours(py, sig, true)
+    fn callers<'py>(&self, py: Python<'py>, sig: Name) -> PyResult<Bound<'py, PyList>> {
+        self.neighbours(py, &sig.0, true)
     }
 
     /// Methods `sig` calls, as [(callee_sig, byte_offset)] — get_xref_to().
-    fn callees<'py>(&self, py: Python<'py>, sig: &str) -> PyResult<Bound<'py, PyList>> {
-        self.neighbours(py, sig, false)
+    fn callees<'py>(&self, py: Python<'py>, sig: Name) -> PyResult<Bound<'py, PyList>> {
+        self.neighbours(py, &sig.0, false)
     }
 
     /// True if the method is defined in the APK with code (not
@@ -1027,8 +1043,8 @@ impl Apk {
     ///
     /// With `prefix`, only the rows whose name starts with it.
     #[pyo3(signature = (name, prefix = None))]
-    fn class_methods<'py>(&self, py: Python<'py>, name: &str, prefix: Option<&Bound<'py, PyString>>) -> PyResult<Option<Bound<'py, PyList>>> {
-        let Some(methods) = py.detach(|| self.model().class_methods(&self.idx, name)) else {
+    fn class_methods<'py>(&self, py: Python<'py>, name: Name, prefix: Option<&Bound<'py, PyString>>) -> PyResult<Option<Bound<'py, PyList>>> {
+        let Some(methods) = py.detach(|| self.model().class_methods(&self.idx, &name.0)) else {
             return Ok(None);
         };
         if let Some(p) = prefix {
@@ -1085,19 +1101,19 @@ impl Apk {
     /// The class_methods(cls) row whose key is `key` (a signature, an int
     /// key, or (cls, e) / (e,) for the class's own method of an irregular
     /// class), the last one if several; None if none (or no such class).
-    fn _class_method_row<'py>(&self, py: Python<'py>, cls: &str, key: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
+    fn _class_method_row<'py>(&self, py: Python<'py>, cls: Name, key: &Bound<'py, PyAny>) -> PyResult<Option<Bound<'py, PyAny>>> {
         enum K {
             Sig(String),
             Pos(u32),
             Full(u64),
         }
         let k = if let Ok(s) = key.cast::<PyString>() {
-            K::Sig(s.to_cow()?.into_owned())
+            K::Sig(s.extract::<Name>()?.0)
         } else if let Ok(t) = key.cast::<PyTuple>() {
             match t.len() {
                 1 => K::Pos(t.get_item(0)?.extract()?),
                 2 => {
-                    if t.get_item(0)?.extract::<String>()? != cls {
+                    if t.get_item(0)?.extract::<Name>()?.0 != cls.0 {
                         return Ok(None);
                     }
                     K::Pos(t.get_item(1)?.extract()?)
@@ -1107,7 +1123,7 @@ impl Apk {
         } else {
             K::Full(key.extract()?)
         };
-        let Some(methods) = py.detach(|| self.model().class_methods(&self.idx, cls)) else {
+        let Some(methods) = py.detach(|| self.model().class_methods(&self.idx, &cls.0)) else {
             return Ok(None);
         };
         let found = methods.own.iter().chain(methods.tail_entries()).filter(|m| match (&k, m.key) {
@@ -1326,8 +1342,8 @@ impl Apk {
     /// androguard presents it: access_flags, superclass, interfaces,
     /// methods [(name, descriptor, flags)], fields [(flags, name, type,
     /// repr(init) or "<no encoded init value>")]. None if not defined here.
-    fn class_info<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Option<Bound<'py, PyDict>>> {
-        let Some((dex, i)) = self.idx.class_def_of(name) else {
+    fn class_info<'py>(&self, py: Python<'py>, name: Name) -> PyResult<Option<Bound<'py, PyDict>>> {
+        let Some((dex, i)) = self.idx.class_def_of(&name.0) else {
             return Ok(None);
         };
         let c = class_info(dex, i).map_err(err)?;
@@ -1363,8 +1379,8 @@ impl Apk {
     /// and method references, or an EncodedObject for an array or
     /// annotation. [] for an external class, None if androguard has no
     /// class by that name.
-    fn class_fields<'py>(&self, py: Python<'py>, name: &str) -> PyResult<Option<Bound<'py, PyList>>> {
-        let Some(fields) = py.detach(|| self.model().class_fields(&self.idx, name)).map_err(err)? else {
+    fn class_fields<'py>(&self, py: Python<'py>, name: Name) -> PyResult<Option<Bound<'py, PyList>>> {
+        let Some(fields) = py.detach(|| self.model().class_fields(&self.idx, &name.0)).map_err(err)? else {
             return Ok(None);
         };
         let out = PyList::empty(py);
@@ -1971,7 +1987,7 @@ impl Apk {
     /// MethodAnalysis; (class name, e) the one that class holds as its own.
     fn target(&self, key: &Bound<'_, PyAny>) -> PyResult<Option<Resolved>> {
         if let Ok(sig) = key.cast::<PyString>() {
-            return Ok(self.idx.resolve_sig(&sig.to_cow()?));
+            return Ok(self.idx.resolve_sig(&sig.extract::<Name>()?.0));
         }
         if let Ok(t) = key.cast::<PyTuple>() {
             let (cls, e): (Bound<'_, PyString>, u32) = t.extract()?;

@@ -1,4 +1,4 @@
-"""Two by-index / by-signature corners, shared by test_sig.py (standalone,
+"""Three by-index / by-signature corners, shared by test_sig.py (standalone,
 goldens), test_sig_parity.py (live) and scripts/gen_dexobj_goldens.py
 (which wrote sig_goldens.py once from androguard 4.1.3 + mutf8 1.1.0):
 
@@ -14,10 +14,15 @@ goldens), test_sig_parity.py (live) and scripts/gen_dexobj_goldens.py
   (Apk.bytecode/has_code/xref_from/xref_to with "Lcls;->name(...)R")
   must find the method of that class, also when it is defined more than
   once (resolved as androguard's (class, name, descriptor) table does).
+- A DEX file writes a character above U+FFFF as its two surrogates, three
+  bytes each, which isn't its UTF-8. androguard keys everything by the
+  decoded name, so classes and methods named with one must be found by it,
+  with their xrefs and fields, defined once or more than once. The same
+  goes for half of such a pair, which only a crafted file has.
 """
 
 import dup_cases as K
-from dup_cases import _code, apk, call, cls, init, m, string
+from dup_cases import X, _code, apk, call, cls, init, m, new, string
 from fixture_apk import const_string, const_string_jumbo
 
 S = "Lp/S;"
@@ -113,5 +118,40 @@ def rs_arrow(apk_) -> list:
     return out
 
 
-CASES = {"strings": strings_apk, "arrow": arrow_apk}
-_ = (K, _code)
+def _named(cl, method, field):
+    """A class `cl` with a method and a field so named, used by themselves,
+    as a parameter type, and from a plainly named class."""
+    odd = cls(cl, static=[(field, "I", 0x9, None)], direct=[init()], virtual=[
+        m(method, string("in " + method), K.get_static(cl, field), call(0x6E, X, "plain")),
+        m("caller", call(0x6E, cl, method), new(cl)),
+        m("takes", call(0x6E, cl, method), params=(cl,))])
+    plain = cls(X, direct=[init()], virtual=[
+        m("plain", string("plain")),
+        m("go", call(0x6E, cl, method), call(0x6E, cl, "takes", "V", (cl,)), call(0x6E, cl, "inherited"))])
+    return odd, plain
+
+
+def _again(cl, method):
+    """A later definition of the class, which wins."""
+    return cls(cl, direct=[init()], virtual=[m(method, string("later"), call(0x6E, cl, "caller"))])
+
+
+# U+1D400 and U+1D426 are letters, so Android accepts them in a name. The
+# Hangul letter U+D55C also starts with byte 0xED, in both encodings.
+PAIR = ("Lp/\U0001D400;", "\U0001D426\uD55C", "f\U0001F600")
+HALF = ("Lp/\uD835;", "\uDC26m", "f\uD83D")
+
+
+def names_apk(names=PAIR, twice=False) -> bytes:
+    cl, method, field = names
+    return apk(list(_named(cl, method, field)), *([[_again(cl, method)]] if twice else []))
+
+
+NAMES = {
+    "pair": names_apk,
+    "pair_twice": lambda: names_apk(twice=True),
+    "half": lambda: names_apk(HALF),
+    "half_twice": lambda: names_apk(HALF, twice=True),
+}
+CASES = {"strings": strings_apk, "arrow": arrow_apk, **NAMES}
+_ = _code
