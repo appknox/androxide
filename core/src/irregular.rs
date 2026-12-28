@@ -35,7 +35,8 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::dex::Dex;
-use crate::index::sig_hash;
+use crate::index::name_hash;
+use crate::render::name_bytes;
 
 pub const NONE: u32 = u32::MAX;
 
@@ -165,13 +166,13 @@ pub fn flagged(dex: &Dex, classes: &[(u64, u32)], mhash: &[u64]) -> Vec<u64> {
             continue;
         }
         let Ok(data) = dex.class_data(cd.class_data_off) else { continue };
-        let own = dex.type_desc(cd.class_idx).ok();
+        let own = dex.type_desc(cd.class_idx).ok().map(name_bytes);
         sigs.clear();
         let mut odd = false;
         for m in data.direct_methods.iter().chain(&data.virtual_methods) {
             if let Ok((c, _, _)) = dex.method_id(m.idx)
                 && c != cd.class_idx
-                && dex.type_desc(c).ok() != own
+                && dex.type_desc(c).ok().map(name_bytes) != own
             {
                 odd = true;
                 break;
@@ -275,7 +276,7 @@ impl Irr {
                     .map(|t| match dex.type_desc(t) {
                         Ok(desc) => {
                             let s = &desc[desc.iter().take_while(|&&c| c == b'[').count()..];
-                            irr.name_idx.get(&sig_hash(s)).copied().unwrap_or(NONE)
+                            irr.name_idx.get(&name_hash(s)).copied().unwrap_or(NONE)
                         }
                         Err(_) => NONE,
                     })

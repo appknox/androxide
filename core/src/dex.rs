@@ -7,6 +7,8 @@
 
 use anyhow::{Result, anyhow, bail};
 
+use crate::render::{from_wtf8, name_bytes};
+
 pub struct Dex {
     pub data: Vec<u8>,
     string_ids: Table,
@@ -251,8 +253,8 @@ impl Dex {
     }
 
     /// Calls `f` with each byte chunk of the method's signature
-    /// `Lcls;->name(params)ret`, without allocating. Used both to render it
-    /// and to hash it, so the two can never disagree.
+    /// `Lcls;->name(params)ret`, names as `render::name_bytes` gives them.
+    /// Used both to render it and to hash it, so the two can never disagree.
     pub fn method_sig_parts(&self, idx: u32, f: &mut dyn FnMut(&[u8])) -> Result<()> {
         let (class_idx, proto_idx, name_idx) = self.method_id(idx)?;
         // androguard keys array-receiver calls (e.g. [Lfoo;->clone) on the
@@ -263,17 +265,17 @@ impl Dex {
             // name create_xref() follows (it wants an 'L').
             bail!("class name of method {idx} is not MUTF-8");
         }
-        f(&cls[cls.iter().take_while(|&&c| c == b'[').count()..]);
+        f(&name_bytes(&cls[cls.iter().take_while(|&&c| c == b'[').count()..]));
         self.tail_parts(proto_idx, name_idx, f)
     }
 
     /// androguard's text for string `idx` as `get_string()` gives it, fed
-    /// to `f` as bytes: the MUTF-8 bytes themselves when they decode,
+    /// to `f` as bytes: `name_bytes` when they decode,
     /// "ANDROGUARD[INVALID_STRING] b'...'" when they don't, "AG:IS: invalid
     /// string" for an index out of range or undeclared data.
     fn ag_string_part(&self, idx: u32, f: &mut dyn FnMut(&[u8])) {
         match self.string(idx) {
-            Ok(raw) if mutf8_ok(raw) => f(raw),
+            Ok(raw) if mutf8_ok(raw) => f(&name_bytes(raw)),
             Ok(raw) => f(format!("ANDROGUARD[INVALID_STRING] {}", crate::render::py_bytes_repr(raw)).as_bytes()),
             Err(_) => f(b"AG:IS: invalid string"),
         }
@@ -319,7 +321,7 @@ impl Dex {
     pub fn method_sig(&self, idx: u32) -> Result<String> {
         let mut out = Vec::new();
         self.method_sig_parts(idx, &mut |p| out.extend_from_slice(p))?;
-        Ok(crate::render::mutf8_decode(&out).unwrap_or_else(|| String::from_utf8_lossy(&out).into_owned()))
+        Ok(from_wtf8(&out))
     }
 
     /// Class descriptor of the method's declaring class (as referenced).

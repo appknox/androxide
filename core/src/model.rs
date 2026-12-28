@@ -31,21 +31,21 @@ use anyhow::Result;
 
 use crate::classes::{Value, class_info, method_flags};
 use crate::dex::Dex;
-use crate::index::{HitKey, Index, TailSeg, sig_hash};
+use crate::index::{HitKey, Index, TailSeg, name_hash, sig_hash, text_hash};
 use crate::irregular::{self, NONE};
 use crate::insn::Decoder;
-use crate::render::{AgResolver, wtf8};
+use crate::render::AgResolver;
 
 /// The element type of an array descriptor, as androguard's `lstrip('[')`.
 fn strip_arrays(desc: &[u8]) -> &[u8] {
     &desc[desc.iter().take_while(|&&c| c == b'[').count()..]
 }
 
-/// `sig_hash` of the class androguard files a reference to type `idx` under,
+/// `name_hash` of the class androguard files a reference to type `idx` under,
 /// or None where it skips the reference (not an object type, unreadable).
 fn class_ref(dex: &Dex, type_idx: u32) -> Option<u64> {
     let desc = strip_arrays(dex.type_desc(type_idx).ok()?);
-    (desc.first() == Some(&b'L')).then(|| sig_hash(desc))
+    (desc.first() == Some(&b'L')).then(|| name_hash(desc))
 }
 
 /// Same identity as the index's method hash (`Lcls;->name(params)ret`,
@@ -604,7 +604,7 @@ impl Model {
     /// gid's, and `MA*(e)` of each irregular EncodedMethod having it).
     pub fn sig_xrefs(&self, idx: &Index, sig: &str, callers: bool) -> Vec<XrefEntry> {
         let mut out = idx.gid_of(sig).map(|g| xrefs(idx, g, callers)).unwrap_or_default();
-        for &e in idx.irr.ems_with_sig(sig_hash(sig.as_bytes()).max(1)) {
+        for &e in idx.irr.ems_with_sig(text_hash(sig).max(1)) {
             out.extend(self.r_xrefs(idx, idx.irr.ma_star(e), callers));
         }
         out
@@ -691,7 +691,7 @@ impl Model {
             let mut m = FxHashMap::default();
             for i in 0..self.class_count(idx) {
                 if let Some((n, _)) = self.class_at(idx, i) {
-                    m.insert(sig_hash(&wtf8(&n)), i as u32);
+                    m.insert(text_hash(&n), i as u32);
                 }
             }
             m
@@ -714,7 +714,7 @@ impl Model {
     /// (see class_info) is returned for the class itself; a foreign field
     /// whose class has one is skipped.
     pub fn class_fields(&self, idx: &Index, name: &str) -> Result<Option<Vec<FieldEntry>>> {
-        let h = sig_hash(name.as_bytes());
+        let h = text_hash(name);
         let Some((d, dex, ci)) = idx.class_def_by_hash(h) else {
             return Ok(self.ext_class_set.contains(&h).then(Vec::new));
         };
@@ -771,7 +771,7 @@ impl Model {
     /// `dx.get_class_analysis(name).get_methods()`, or None if androguard
     /// has no class by that name.
     pub fn class_methods(&self, idx: &Index, name: &str) -> Option<ClassMethods> {
-        let h = sig_hash(name.as_bytes());
+        let h = text_hash(name);
         let (own, shared) = match idx.class_def_by_hash(h) {
             Some((d, dex, ci)) => {
                 let off = dex.class_def(ci).ok()?.class_data_off;
@@ -970,7 +970,7 @@ pub fn const_strings(
             classes
                 .iter()
                 .filter_map(|&(_, dex, ci)| {
-                    let h = sig_hash(dex.type_desc(dex.class_def(ci).ok()?.class_idx).ok()?);
+                    let h = name_hash(dex.type_desc(dex.class_def(ci).ok()?.class_idx).ok()?);
                     idx.irr.name_of_hash(h).map(|_| (h, extra(h)))
                 })
                 .collect()
@@ -993,7 +993,7 @@ pub fn const_strings(
                 if dex.has_class_data(cd.class_data_off) {
                     chunks.push(rendered(&cells, d, cd.class_data_off, || scan(dex, cd.class_data_off)).0);
                 }
-                let h = sig_hash(dex.type_desc(cd.class_idx).ok()?);
+                let h = name_hash(dex.type_desc(cd.class_idx).ok()?);
                 for seg in tails.get(&h).map(Vec::as_slice).unwrap_or_default() {
                     chunks.push(match seg {
                         TailSeg::Ems(ems) => Arc::new(ems_rows(&mut ems.iter().map(|&(e, _)| e))),

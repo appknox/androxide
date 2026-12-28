@@ -4,7 +4,8 @@ per-DEX object-model tests from androguard 4.1.3 (with mutf8 1.1.0):
 - python/tests/strict_goldens.py  (strict_cases.py: what AnalyzeAPK and a
   manual DEX()/Analysis.add() load raise or load)
 - python/tests/sig_goldens.py     (sig_cases.py: string xrefs through
-  signed const-string/jumbo indices, "->" in class names)
+  signed const-string/jumbo indices, "->" in class names, names with
+  characters above U+FFFF)
 - python/tests/dexobj_goldens.py  (dexobj_cases.py: the object-model views,
   from AnalyzeAPK and from the manual load)
 
@@ -34,6 +35,7 @@ from androguard.core.dex import DEX  # noqa: E402
 from androguard.misc import AnalyzeAPK  # noqa: E402
 
 import dexobj_cases as SH  # noqa: E402
+import dup_cases as DC  # noqa: E402
 import sig_cases as SG  # noqa: E402
 import strict_cases as ST  # noqa: E402
 
@@ -67,7 +69,8 @@ def main():
     write("strict_goldens.py", "GOLDEN", strict, "strict_cases.py's APKs")
 
     sig = {"strings": SG.ag_strings(AnalyzeAPK(SG.strings_apk(), raw=True)[2]),
-           "arrow": SG.ag_arrow(AnalyzeAPK(SG.arrow_apk(), raw=True)[2])}
+           "arrow": SG.ag_arrow(AnalyzeAPK(SG.arrow_apk(), raw=True)[2]),
+           **{name: DC.ag_views(AnalyzeAPK(mk(), raw=True)[2]) for name, mk in SG.NAMES.items()}}
     write("sig_goldens.py", "GOLDEN", sig, "sig_cases.py's APKs")
 
     raw = SH.apk()

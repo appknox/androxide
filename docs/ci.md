@@ -34,7 +34,7 @@ Notes:
   | `test_dup_classes` | classes defined more than once, on `dup_cases.py`'s APKs | `scripts/gen_dup_goldens.py` |
   | `test_arsc_zip` | `Resources.from_apk()` on tampered zips | `scripts/gen_arsc_zip_goldens.py` |
   | `test_strict` | load errors (`DEX()` header, map list and sections, `Analysis.add()`, `create_xref()`): `AnalyzeAPK` and a hand-written `DEX()`/`Analysis.add()` loop on `strict_cases.py` | `scripts/gen_dexobj_goldens.py` |
-  | `test_sig` | signed const-string/jumbo indices, `->` in class names, on `sig_cases.py` | `scripts/gen_dexobj_goldens.py` |
+  | `test_sig` | signed const-string/jumbo indices, `->` in class names, names with characters above U+FFFF, on `sig_cases.py` | `scripts/gen_dexobj_goldens.py` |
   | `test_dexobj` | the per-DEX and analysis objects (`ClassDefItem`, `EncodedMethod`, `EncodedField`, `find_methods`, xrefs, `repr()`s), and a per-method instruction walk, on `dexobj_cases.py` | `scripts/gen_dexobj_goldens.py` |
   | `test_arsc_configs` | `ARSCParser.get_resolved_res_configs()`'s `ARSCResTableConfig` objects (type, `vars()`, `repr()`, `hash()`, methods) on `arsc_config_cases.py`'s tables | `scripts/gen_arsc_config_goldens.py` |
   | `test_handles` | per-query handles: every route to a method, field, class, code item or instruction gives equal, hash-equal objects; nothing kept on the Python side; on `fixture_apk.py`'s APK | (self-contained) |
